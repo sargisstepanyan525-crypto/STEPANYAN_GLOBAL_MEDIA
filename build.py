@@ -268,10 +268,55 @@ def day(cycle, card):
     return plan
 
 
+def own_files(start, kinds):
+    return sorted(n for n in os.listdir(".")
+                  if n.lower().startswith(start) and n.lower().endswith(kinds))
+
+
+def still(picture_file, sound, out, extra):
+    """Делает видео из картинки и звука."""
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error",
+                    "-loop", "1", "-framerate", "25", "-i", picture_file] + sound + extra +
+                   ["-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "veryfast",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", out])
+
+
+def local_music():
+    """music1.mp3, music2.mp3 ... -> клип с названием канала."""
+    out = []
+    for i, name in enumerate(own_files("music", (".mp3", ".m4a"))[:10]):
+        img = backgrounds()[i % len(backgrounds())].copy()
+        d = ImageDraw.Draw(img, "RGBA")
+        d.rectangle((0, 540, 1280, 660), fill=(5, 20, 50, 200))
+        d.text((640, 600), "SGM TV  •  Музыка", font=font(52, True), fill="white", anchor="mm")
+        img.save("music.png")
+        long = minutes(name)
+        if long:
+            still("music.png", ["-i", name], f"music{i}.mp4", ["-t", str(min(long, 10) * 60)])
+            out.append(["Музыка", name, f"music{i}.mp4"])
+    return out
+
+
+def local_ads():
+    """reklama1.jpg (10 секунд) или reklama1.mp4."""
+    out = []
+    for i, name in enumerate(own_files("reklama", (".jpg", ".jpeg", ".png", ".mp4"))[:5]):
+        if name.lower().endswith(".mp4"):
+            out.append(["Реклама", name, name])
+            continue
+        photo = ImageOps.exif_transpose(Image.open(name)).convert("RGB")
+        ImageOps.pad(photo, (1280, 720), color="black").save("ad.png")
+        still("ad.png", ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"], f"ad{i}.mp4", ["-t", "10"])
+        out.append(["Реклама", name, f"ad{i}.mp4"])
+    return out
+
+
 def channel(now=None):
     """Программа сама: погода, музыка, реклама, фильм, реклама и по кругу."""
     os.makedirs("site/ch", exist_ok=True)
     music, ads, films = read_list()
+    music = local_music() + music
+    ads = local_ads() + ads
     weather = cut("site/meteo.mp4", "meteo")  # внутри уже есть заставка канала
     clips = [x for x in (cut(v[2], f"music{i}") for i, v in enumerate(music[:10])) if x]
     adverts = [x for x in (cut(v[2], f"ad{i}") for i, v in enumerate(ads[:5])) if x]

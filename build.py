@@ -151,25 +151,102 @@ def animate(data, out):
         raise SystemExit("ffmpeg error")
 
 
-def playlist():
-    lines = ["#EXTM3U",
-             '#EXTINF:-1 group-title="SGM TV",SGM Meteo',
-             BASE + "meteo.mp4?v=" + datetime.now().strftime("%Y%m%d%H%M")]
-    videos, ads = [], []
+def add_intro(promo, video):
+    """Ставит заставку канала перед погодой."""
+    fix = ("scale=1280:720:force_original_aspect_ratio=decrease,"
+           "pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25,format=yuv420p")
+    sound = "aformat=sample_rates=44100:channel_layouts=stereo"
+    subprocess.run([
+        "ffmpeg", "-y", "-loglevel", "error", "-i", promo, "-i", video,
+        "-filter_complex",
+        f"[0:v]{fix}[v0];[1:v]{fix}[v1];[0:a]{sound}[a0];[1:a]{sound}[a1];"
+        "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]",
+        "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "28",
+        "-c:a", "aac", "-movflags", "+faststart", "intro.mp4"], check=True)
+    shutil.move("intro.mp4", video)
+
+
+HOURS = 6  # на столько часов расписывается эфир
+
+
+def read_list():
+    videos, ads, films = [], [], []
     if os.path.exists("list.txt"):
         for row in open("list.txt", encoding="utf-8-sig"):
             parts = [p.strip() for p in row.split("|")]
             if len(parts) == 3 and not row.startswith("#") and parts[2].startswith("http"):
-                (ads if parts[0].lower() == "реклама" else videos).append(parts)
-    # после каждого видео идёт реклама (по очереди)
-    items = []
-    for i, video in enumerate(videos):
-        items.append(video)
-        if ads:
-            items.append(ads[i % len(ads)])
-    if not videos:
-        items = ads
-    for group, name, url in items:
+                group = parts[0].lower()
+                (ads if group == "реклама" else films if group == "фильмы" else videos).append(parts)
+    return videos, ads, films
+
+
+def cut(source, name):
+    """Режет видео на кусочки для эфира. Возвращает строки расписания."""
+    fix = ("scale=1280:720:force_original_aspect_ratio=decrease,"
+           "pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25,format=yuv420p")
+    index = f"site/ch/{name}.m3u8"
+    done = subprocess.run([
+        "ffmpeg", "-y", "-loglevel", "error", "-i", source,
+        "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+        "-map", "0:v:0", "-map", "0:a:0?" if has_sound(source) else "1:a",
+        "-shortest", "-t", "600", "-vf", fix,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
+        "-force_key_frames", "expr:gte(t,n_forced*6)",
+        "-c:a", "aac", "-ar", "44100", "-ac", "2",
+        "-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod",
+        "-hls_segment_filename", f"site/ch/{name}_%03d.ts", index])
+    if done.returncode != 0:
+        print("Не удалось открыть видео, пропускаю:", source)
+        return []
+    rows = open(index).read().splitlines()
+    out = []
+    for i, row in enumerate(rows):
+        if row.startswith("#EXTINF"):
+            out += [row, "ch/" + rows[i + 1]]
+    return out
+
+
+def has_sound(source):
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a",
+                        "-show_entries", "stream=index", "-of", "csv=p=0", source],
+                       capture_output=True, text=True)
+    return bool(r.stdout.strip())
+
+
+def channel():
+    """Один эфир: заставка и погода, потом клипы и реклама по кругу."""
+    os.makedirs("site/ch", exist_ok=True)
+    videos, ads, films = read_list()
+    weather = cut("site/meteo.mp4", "meteo")
+    clips = [cut(v[2], f"clip{i}") for i, v in enumerate(videos[:10])]
+    adverts = [x for x in (cut(v[2], f"ad{i}") for i, v in enumerate(ads[:5])) if x]
+    blocks = []
+    for i, clip in enumerate([c for c in clips if c]):
+        blocks.append(clip)
+        if adverts:
+            blocks.append(adverts[i % len(adverts)])
+    if not blocks:
+        blocks = adverts
+    cycle = [weather] + blocks
+    seconds = sum(float(r[8:].rstrip(",")) for blk in cycle for r in blk if r.startswith("#EXTINF"))
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:7",
+             "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD"]
+    for n in range(math.ceil(HOURS * 3600 / seconds)):
+        for k, block in enumerate(cycle):
+            if n or k:
+                lines.append("#EXT-X-DISCONTINUITY")
+            lines += block
+    lines.append("#EXT-X-ENDLIST")
+    with open("site/live.m3u8", "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def playlist():
+    stamp = datetime.now().strftime("%Y%m%d%H%M")
+    lines = ["#EXTM3U",
+             '#EXTINF:-1 group-title="SGM TV",SGM TV',
+             BASE + "live.m3u8?v=" + stamp]
+    for group, name, url in read_list()[2]:  # фильмы отдельно
         lines += [f'#EXTINF:-1 group-title="{group}",{name}', url]
     with open("site/sgm.m3u", "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
@@ -184,10 +261,16 @@ def main():
         "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
         "-t", "120", "-c:v", "copy", "-c:a", "aac", "-movflags", "+faststart",
         "site/meteo.mp4"], check=True)
+    if os.path.exists("promo.mp4"):
+        try:
+            add_intro("promo.mp4", "site/meteo.mp4")
+        except subprocess.CalledProcessError:
+            print("promo.mp4 не читается, эфир идёт без заставки")
     shutil.copy("weather.png", "site/weather.png")
+    channel()
     playlist()
 
 
 if __name__ == "__main__":
     main()
-
+ 

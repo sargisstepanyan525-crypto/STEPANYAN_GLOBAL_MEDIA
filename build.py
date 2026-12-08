@@ -166,7 +166,7 @@ def add_intro(promo, video):
     shutil.move("intro.mp4", video)
 
 
-HOURS = 24  # на столько часов расписывается эфир
+START, END = 9, 24  # эфир с 09:00 до 00:00 по Грузии
 
 
 def read_list():
@@ -223,7 +223,52 @@ def has_sound(source):
     return bool(r.stdout.strip())
 
 
-def channel():
+def testcard():
+    """Ночная таблица: цветные полосы и сигнал."""
+    img = Image.new("RGB", (1280, 720))
+    d = ImageDraw.Draw(img)
+    colors = [(192, 192, 192), (192, 192, 0), (0, 192, 192), (0, 192, 0),
+              (192, 0, 192), (192, 0, 0), (0, 0, 192)]
+    for i, color in enumerate(colors):
+        d.rectangle((i * 1280 // 7, 0, (i + 1) * 1280 // 7, 720), fill=color)
+    d.rectangle((240, 260, 1040, 470), fill="black")
+    for text, size, y in (("SGM TV", 80, 320), ("Эфир с 09:00 до 00:00", 40, 420)):
+        d.text((640, y), text, font=font(size, True), fill="white", anchor="mm")
+    img.save("testcard.png")
+    subprocess.run([
+        "ffmpeg", "-y", "-loglevel", "error",
+        "-loop", "1", "-framerate", "25", "-i", "testcard.png",
+        "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=44100",
+        "-t", "60", "-af", "volume=0.5", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-c:a", "aac", "-ac", "2", "testcard.mp4"], check=True)
+    return cut("testcard.mp4", "test")
+
+
+def pieces(block):
+    """Кусочки блока: (длина, строки)."""
+    out = []
+    for i, row in enumerate(block):
+        if row.startswith("#EXTINF"):
+            out.append((float(row[8:].rstrip(",")), [row, block[i + 1]]))
+    return out
+
+
+def day(cycle, card):
+    """Сутки, начиная с 09:00: программа до 00:00, потом полосы."""
+    plan, clock = [], 0.0
+    for blocks, until in ((cycle, (END - START) * 3600), ([card], 24 * 3600)):
+        n = 0
+        while clock < until:
+            for j, (length, rows) in enumerate(pieces(blocks[n % len(blocks)])):
+                if clock >= until:
+                    break
+                plan.append((clock, length, rows, j == 0))
+                clock += length
+            n += 1
+    return plan
+
+
+def channel(now=None):
     """Программа сама: погода, музыка, реклама, фильм, реклама и по кругу."""
     os.makedirs("site/ch", exist_ok=True)
     music, ads, films = read_list()
@@ -242,14 +287,17 @@ def channel():
                     cycle.append(adverts[(len(cycle) // 2) % len(adverts)])
     if not clips and not movies:
         cycle += adverts
-    seconds = sum(float(r[8:].rstrip(",")) for blk in cycle for r in blk if r.startswith("#EXTINF"))
+    # эфир начинается с того места, которое идёт по расписанию сейчас
+    plan = day(cycle, testcard())
+    now = now or datetime.now(timezone(timedelta(hours=4)))
+    passed = (now.hour * 3600 + now.minute * 60 + now.second - START * 3600) % 86400
+    first = next((i for i, p in enumerate(plan) if p[0] + p[1] > passed), 0)
     lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:7",
              "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD"]
-    for n in range(math.ceil(HOURS * 3600 / seconds)):
-        for k, block in enumerate(cycle):
-            if n or k:
-                lines.append("#EXT-X-DISCONTINUITY")
-            lines += block
+    for n, (_, _, rows, new) in enumerate(plan[first:] + plan[:first]):
+        if n and new:
+            lines.append("#EXT-X-DISCONTINUITY")
+        lines += rows
     lines.append("#EXT-X-ENDLIST")
     with open("site/live.m3u8", "w") as f:
         f.write("\n".join(lines) + "\n")

@@ -151,10 +151,27 @@ def animate(data, out):
         raise SystemExit("ffmpeg error")
 
 
+def add_intro(promo, video):
+    """Ставит заставку канала перед погодой."""
+    fix = ("scale=1280:720:force_original_aspect_ratio=decrease,"
+           "pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25,format=yuv420p")
+    sound = "aformat=sample_rates=44100:channel_layouts=stereo"
+    subprocess.run([
+        "ffmpeg", "-y", "-loglevel", "error", "-i", promo, "-i", video,
+        "-filter_complex",
+        f"[0:v]{fix}[v0];[1:v]{fix}[v1];[0:a]{sound}[a0];[1:a]{sound}[a1];"
+        "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]",
+        "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "28",
+        "-c:a", "aac", "-movflags", "+faststart", "intro.mp4"], check=True)
+    shutil.move("intro.mp4", video)
+
+
 def playlist():
     lines = ["#EXTM3U",
              '#EXTINF:-1 group-title="SGM TV",SGM Meteo',
              BASE + "meteo.mp4?v=" + datetime.now().strftime("%Y%m%d%H%M")]
+    if os.path.exists("promo.mp4"):
+        lines[1:1] = ['#EXTINF:-1 group-title="SGM TV",SGM TV PROMO', BASE + "promo.mp4"]
     videos, ads = [], []
     if os.path.exists("list.txt"):
         for row in open("list.txt", encoding="utf-8-sig"):
@@ -184,6 +201,9 @@ def main():
         "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
         "-t", "120", "-c:v", "copy", "-c:a", "aac", "-movflags", "+faststart",
         "site/meteo.mp4"], check=True)
+    if os.path.exists("promo.mp4"):
+        add_intro("promo.mp4", "site/meteo.mp4")
+        shutil.copy("promo.mp4", "site/promo.mp4")
     shutil.copy("weather.png", "site/weather.png")
     playlist()
 

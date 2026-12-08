@@ -166,18 +166,28 @@ def add_intro(promo, video):
     shutil.move("intro.mp4", video)
 
 
-HOURS = 6  # на столько часов расписывается эфир
+HOURS = 24  # на столько часов расписывается эфир
 
 
 def read_list():
-    videos, ads, films = [], [], []
+    found = {"music": [], "ads": [], "films": []}
     if os.path.exists("list.txt"):
         for row in open("list.txt", encoding="utf-8-sig"):
             parts = [p.strip() for p in row.split("|")]
             if len(parts) == 3 and not row.startswith("#") and parts[2].startswith("http"):
                 group = parts[0].lower()
-                (ads if group == "реклама" else films if group == "фильмы" else videos).append(parts)
-    return videos, ads, films
+                kind = "ads" if group == "реклама" else "films" if group.startswith("фильм") else "music"
+                found[kind].append(parts)
+    return found["music"], found["ads"], found["films"]
+
+
+def minutes(source):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                        "-of", "csv=p=0", source], capture_output=True, text=True)
+    try:
+        return float(r.stdout) / 60
+    except ValueError:
+        return None
 
 
 def cut(source, name):
@@ -189,7 +199,7 @@ def cut(source, name):
         "ffmpeg", "-y", "-loglevel", "error", "-i", source,
         "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
         "-map", "0:v:0", "-map", "0:a:0?" if has_sound(source) else "1:a",
-        "-shortest", "-t", "600", "-vf", fix,
+        "-shortest", "-t", "1200", "-vf", fix,
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
         "-force_key_frames", "expr:gte(t,n_forced*6)",
         "-c:a", "aac", "-ar", "44100", "-ac", "2",
@@ -214,20 +224,24 @@ def has_sound(source):
 
 
 def channel():
-    """Один эфир: заставка и погода, потом клипы и реклама по кругу."""
+    """Программа сама: погода, музыка, реклама, фильм, реклама и по кругу."""
     os.makedirs("site/ch", exist_ok=True)
-    videos, ads, films = read_list()
-    weather = cut("site/meteo.mp4", "meteo")
-    clips = [cut(v[2], f"clip{i}") for i, v in enumerate(videos[:10])]
+    music, ads, films = read_list()
+    weather = cut("site/meteo.mp4", "meteo")  # внутри уже есть заставка канала
+    clips = [x for x in (cut(v[2], f"music{i}") for i, v in enumerate(music[:10])) if x]
     adverts = [x for x in (cut(v[2], f"ad{i}") for i, v in enumerate(ads[:5])) if x]
-    blocks = []
-    for i, clip in enumerate([c for c in clips if c]):
-        blocks.append(clip)
-        if adverts:
-            blocks.append(adverts[i % len(adverts)])
-    if not blocks:
-        blocks = adverts
-    cycle = [weather] + blocks
+    short = [v for v in films if (minutes(v[2]) or 999) <= 20]
+    movies = [x for x in (cut(v[2], f"film{i}") for i, v in enumerate(short[:3])) if x]
+    cycle = []
+    for i in range(max(len(clips), len(movies), 1)):
+        cycle.append(weather)
+        for part in (clips, movies):
+            if part:
+                cycle.append(part[i % len(part)])
+                if adverts:
+                    cycle.append(adverts[(len(cycle) // 2) % len(adverts)])
+    if not clips and not movies:
+        cycle += adverts
     seconds = sum(float(r[8:].rstrip(",")) for blk in cycle for r in blk if r.startswith("#EXTINF"))
     lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:7",
              "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD"]
@@ -246,7 +260,7 @@ def playlist():
     lines = ["#EXTM3U",
              '#EXTINF:-1 group-title="SGM TV",SGM TV',
              BASE + "live.m3u8?v=" + stamp]
-    for group, name, url in read_list()[2]:  # фильмы отдельно
+    for group, name, url in read_list()[2]:  # фильмы можно включить и отдельно
         lines += [f'#EXTINF:-1 group-title="{group}",{name}', url]
     with open("site/sgm.m3u", "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
@@ -273,4 +287,3 @@ def main():
 
 if __name__ == "__main__":
     main()
- 

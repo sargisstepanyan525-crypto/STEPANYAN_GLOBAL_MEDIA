@@ -22,14 +22,33 @@ def sky(code):
     return "Дождь"
 
 
+def code(symbol):
+    """Значок MET Norway -> наш код погоды."""
+    if "thunder" in symbol: return 95
+    if "snow" in symbol or "sleet" in symbol: return 71
+    if "rain" in symbol: return 61
+    if "fog" in symbol: return 45
+    if symbol.startswith("clearsky"): return 0
+    if symbol.startswith(("fair", "partlycloudy")): return 2
+    return 3
+
+
 def fetch():
-    lat = ",".join(str(c[1]) for c in CITIES)
-    lon = ",".join(str(c[2]) for c in CITIES)
-    url = ("https://api.open-meteo.com/v1/forecast"
-           f"?latitude={lat}&longitude={lon}"
-           "&current=temperature_2m,weather_code,wind_speed_10m")
-    with urllib.request.urlopen(url, timeout=30) as r:
-        return [d["current"] for d in json.load(r)]
+    # MET Norway (CC BY 4.0), коммерческое использование разрешено при указании источника
+    agent = {"User-Agent": "SGM-TV/1.0 github.com/sargisstepanyan525-crypto/STEPANYAN_GLOBAL_MEDIA"}
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out = []
+    for _, lat, lon in CITIES:
+        url = f"https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={lat}&lon={lon}"
+        with urllib.request.urlopen(urllib.request.Request(url, headers=agent), timeout=30) as r:
+            series = json.load(r)["properties"]["timeseries"]
+        data = ([x for x in series if x["time"] <= now] or series[:1])[-1]["data"]
+        out.append({
+            "temperature_2m": data["instant"]["details"]["air_temperature"],
+            "wind_speed_10m": data["instant"]["details"]["wind_speed"] * 3.6,
+            "weather_code": code(data.get("next_1_hours", {}).get("summary", {}).get("symbol_code", "cloudy")),
+        })
+    return out
 
 
 def font(size, bold=False):
@@ -80,7 +99,7 @@ def table(data):
     d.text((50, 30), "SGM TV  |  Погода в Грузии", font=font(44, True), fill="white")
     d.text((50, 95), "Stepanyan Global Media · обновлено " + now.strftime("%d.%m.%Y %H:%M"),
            font=font(24), fill=(170, 200, 255))
-    d.text((970, 100), "Данные: Open-Meteo.com", font=font(20), fill=(170, 200, 255))
+    d.text((1236, 100), "Данные: MET Norway (CC BY 4.0)", font=font(20), fill=(170, 200, 255), anchor="ra")
     for i, ((city, _, _), w) in enumerate(zip(CITIES, data)):
         y = 145 + i * 51
         d.text((50, y), city, font=font(30, True), fill="white")
@@ -174,7 +193,7 @@ def read_list():
     if os.path.exists("list.txt"):
         for row in open("list.txt", encoding="utf-8-sig"):
             parts = [p.strip() for p in row.split("|")]
-            if len(parts) == 3 and not row.startswith("#") and parts[2].startswith("http"):
+            if len(parts) == 3 and not row.startswith("#") and parts[2].startswith("http") and not parts[2].endswith("..."):
                 group = parts[0].lower()
                 kind = "ads" if group == "реклама" else "films" if group.startswith("фильм") else "music"
                 found[kind].append(parts)
@@ -339,7 +358,7 @@ def channel(now=None):
     first = next((i for i, p in enumerate(plan) if p[0] + p[1] > passed), 0)
     lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:7",
              "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD"]
-    for n, (_, _, rows, new) in enumerate(plan[first:] + plan[:first]):
+    for n, (_, _, rows, new) in enumerate((plan[first:] + plan[:first]) * 2):
         if n and new:
             lines.append("#EXT-X-DISCONTINUITY")
         lines += rows

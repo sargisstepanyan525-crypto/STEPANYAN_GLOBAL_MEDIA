@@ -1,6 +1,6 @@
-import json, os, shutil, subprocess, urllib.request
+import json, math, os, random, shutil, subprocess, urllib.request
 from datetime import datetime, timedelta, timezone
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 BASE = "https://sargisstepanyan525-crypto.github.io/STEPANYAN_GLOBAL_MEDIA/"
 CITIES = [
@@ -37,48 +37,152 @@ def font(size, bold=False):
     return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/" + name, size)
 
 
-def picture(data):
-    img = Image.new("RGB", (1280, 720), (10, 30, 70))
+FPS, SECONDS, W, H = 25, 20, 1280, 720
+
+
+def mountains():
+    img = Image.new("RGB", (W, H))
+    d = ImageDraw.Draw(img)
+    for y in range(H):  # небо
+        k = y / H
+        d.line((0, y, W, y), fill=(int(20 + 90 * k), int(50 + 120 * k), int(110 + 110 * k)))
+    layers = [
+        ((105, 135, 180), [(0, 430), (170, 250), (330, 400), (520, 190), (700, 390), (900, 230), (1100, 400), (1280, 270)]),
+        ((60, 90, 135), [(0, 520), (250, 370), (430, 500), (650, 330), (860, 510), (1080, 380), (1280, 500)]),
+        ((25, 50, 80), [(0, 610), (200, 540), (450, 640), (750, 520), (1000, 630), (1280, 560)]),
+    ]
+    for color, ridge in layers:
+        d.polygon(ridge + [(W, H), (0, H)], fill=color)
+        if color[2] > 100:  # снежные вершины
+            for (x0, y0), (x, y), (x1, y1) in zip(ridge, ridge[1:], ridge[2:]):
+                if y < y0 and y < y1:
+                    a, c = 55 / (y0 - y), 55 / (y1 - y)
+                    d.polygon([(x, y), (x + (x1 - x) * c, y + 55), (x, y + 38),
+                               (x + (x0 - x) * a, y + 55)], fill=(235, 242, 250))
+    return img
+
+
+def backgrounds():
+    # свои фото: photo1.jpg, photo2.jpg ... в репозитории
+    names = sorted(n for n in os.listdir(".")
+                   if n.lower().startswith("photo") and n.lower().endswith((".jpg", ".jpeg", ".png")))
+    photos = [ImageOps.fit(ImageOps.exif_transpose(Image.open(n)).convert("RGB"), (W, H))
+              for n in names[:5]]
+    return photos or [mountains()]
+
+
+def table(data):
+    """Прозрачный слой с таблицей погоды."""
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     now = datetime.now(timezone(timedelta(hours=4)))
+    d.rounded_rectangle((30, 20, 1250, 660), 20, fill=(5, 20, 50, 165))
     d.text((50, 30), "SGM TV  |  Погода в Грузии", font=font(44, True), fill="white")
     d.text((50, 95), "Stepanyan Global Media · обновлено " + now.strftime("%d.%m.%Y %H:%M"),
            font=font(24), fill=(170, 200, 255))
+    d.text((970, 100), "Данные: Open-Meteo.com", font=font(20), fill=(170, 200, 255))
     for i, ((city, _, _), w) in enumerate(zip(CITIES, data)):
-        y = 150 + i * 52
-        if i == 0:
-            d.rectangle((35, y - 6, 1245, y + 42), fill=(30, 70, 140))
+        y = 145 + i * 51
         d.text((50, y), city, font=font(30, True), fill="white")
         d.text((340, y), f"{round(w['temperature_2m']):+d}°C", font=font(30, True), fill=(255, 215, 90))
         d.text((500, y), sky(w["weather_code"]), font=font(30), fill="white")
-        d.text((970, y), f"ветер {round(w['wind_speed_10m'])} км/ч", font=font(26), fill=(170, 200, 255))
-    d.text((50, 680), "Данные: Open-Meteo.com", font=font(20), fill=(170, 200, 255))
-    img.save("weather.png")
+        d.text((970, y), f"ветер {round(w['wind_speed_10m'])} км/ч", font=font(26), fill=(190, 215, 255))
+    return img
+
+
+def ticker(data):
+    text = "   •   ".join(
+        f"{c[0]} {round(w['temperature_2m']):+d}°C, {sky(w['weather_code']).lower()}"
+        for c, w in zip(CITIES, data))
+    text = "SGM TV — Stepanyan Global Media   •   " + text + "   •   "
+    f = font(28, True)
+    img = Image.new("RGB", (int(f.getlength(text)), 52), (190, 30, 45))
+    ImageDraw.Draw(img).text((0, 10), text, font=f, fill="white")
+    return img
+
+
+def animate(data, out):
+    bgs, top, line = backgrounds(), table(data), ticker(data)
+    rnd = random.Random(1)
+    flakes = [(rnd.randrange(W), rnd.randrange(H), rnd.choice((1, 2)), rnd.uniform(0, 6.28))
+              for _ in range(130)]
+    cloud = Image.new("RGBA", (W, H), (255, 255, 255, 0))
+    cd = ImageDraw.Draw(cloud)
+    for x, y in ((150, 120), (600, 60), (950, 170)):
+        for dx, dy, r in ((0, 0, 50), (55, -18, 65), (120, 0, 48)):
+            cd.ellipse((x + dx - r, y + dy - r * 0.6, x + dx + r, y + dy + r * 0.6), fill=(255, 255, 255, 120))
+    cloud = cloud.filter(ImageFilter.GaussianBlur(9))
+    total = FPS * SECONDS
+    ff = subprocess.Popen([
+        "ffmpeg", "-y", "-loglevel", "error",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+        "-c:v", "libx264", "-crf", "28", "-pix_fmt", "yuv420p", out],
+        stdin=subprocess.PIPE)
+    for f in range(total):
+        t = f / total
+        i, part = divmod(t * len(bgs), 1)
+        i = int(i)
+        frame = bgs[i].copy()
+        if len(bgs) > 1 and part > 0.8:  # плавная смена фото
+            frame = Image.blend(frame, bgs[(i + 1) % len(bgs)], (part - 0.8) * 5)
+        shift = int(t * W)  # облака
+        frame.paste(cloud, (shift, 0), cloud)
+        frame.paste(cloud, (shift - W, 0), cloud)
+        frame = frame.convert("RGBA")
+        frame.alpha_composite(top)
+        d = ImageDraw.Draw(frame, "RGBA")
+        y = 145 + int(t * len(CITIES)) * 51  # подсветка города
+        d.rounded_rectangle((38, y - 6, 1242, y + 42), 10, outline=(120, 200, 255, 255), width=3)
+        frame = frame.convert("RGB")
+        d = ImageDraw.Draw(frame, "RGBA")
+        for x, y0, speed, phase in flakes:  # снег
+            fx = (x + 18 * math.sin(6.283 * t * 3 + phase)) % W
+            fy = (y0 + t * H * speed) % H
+            d.ellipse((fx, fy, fx + speed + 2, fy + speed + 2), fill=(255, 255, 255, 190))
+        x = -int(t * line.width)  # бегущая строка
+        while x < W:
+            frame.paste(line, (x, 668))
+            x += line.width
+        if f == 100:
+            frame.save("weather.png")
+        ff.stdin.write(frame.tobytes())
+    ff.stdin.close()
+    if ff.wait() != 0:
+        raise SystemExit("ffmpeg error")
 
 
 def playlist():
     lines = ["#EXTM3U",
              '#EXTINF:-1 group-title="SGM TV",SGM Meteo',
-             BASE + "meteo.mp4"]
+             BASE + "meteo.mp4?v=" + datetime.now().strftime("%Y%m%d%H%M")]
+    videos, ads = [], []
     if os.path.exists("list.txt"):
         for row in open("list.txt", encoding="utf-8-sig"):
             parts = [p.strip() for p in row.split("|")]
             if len(parts) == 3 and not row.startswith("#") and parts[2].startswith("http"):
-                group, name, url = parts
-                lines += [f'#EXTINF:-1 group-title="{group}",{name}', url]
+                (ads if parts[0].lower() == "реклама" else videos).append(parts)
+    # после каждого видео идёт реклама (по очереди)
+    items = []
+    for i, video in enumerate(videos):
+        items.append(video)
+        if ads:
+            items.append(ads[i % len(ads)])
+    if not videos:
+        items = ads
+    for group, name, url in items:
+        lines += [f'#EXTINF:-1 group-title="{group}",{name}', url]
     with open("site/sgm.m3u", "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
 
 def main():
     os.makedirs("site", exist_ok=True)
-    picture(fetch())
+    animate(fetch(), "loop.mp4")
     subprocess.run([
         "ffmpeg", "-y", "-loglevel", "error",
-        "-loop", "1", "-framerate", "25", "-i", "weather.png",
+        "-stream_loop", "-1", "-i", "loop.mp4",
         "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
-        "-t", "120", "-c:v", "libx264", "-tune", "stillimage",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
+        "-t", "120", "-c:v", "copy", "-c:a", "aac", "-movflags", "+faststart",
         "site/meteo.mp4"], check=True)
     shutil.copy("weather.png", "site/weather.png")
     playlist()

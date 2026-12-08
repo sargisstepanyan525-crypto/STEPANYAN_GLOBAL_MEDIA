@@ -3,7 +3,6 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 BASE = "https://sargisstepanyan525-crypto.github.io/STEPANYAN_GLOBAL_MEDIA/"
-
 CITIES = [
     ("Ахалцихе", 41.64, 42.98), ("Тбилиси", 41.72, 44.79),
     ("Батуми", 41.64, 41.64), ("Кутаиси", 42.27, 42.70),
@@ -23,33 +22,14 @@ def sky(code):
     return "Дождь"
 
 
-def code(symbol):
-    """Значок MET Norway -> наш код погоды."""
-    if "thunder" in symbol: return 95
-    if "snow" in symbol or "sleet" in symbol: return 71
-    if "rain" in symbol: return 61
-    if "fog" in symbol: return 45
-    if symbol.startswith("clearsky"): return 0
-    if symbol.startswith(("fair", "partlycloudy")): return 2
-    return 3
-
-
 def fetch():
-    # MET Norway (CC BY 4.0), коммерческое использование разрешено при указании источника
-    agent = {"User-Agent": "SGM-TV/1.0 github.com/sargisstepanyan525-crypto/STEPANYAN_GLOBAL_MEDIA"}
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    out = []
-    for _, lat, lon in CITIES:
-        url = f"https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={lat}&lon={lon}"
-        with urllib.request.urlopen(urllib.request.Request(url, headers=agent), timeout=30) as r:
-            series = json.load(r)["properties"]["timeseries"]
-        data = ([x for x in series if x["time"] <= now] or series[:1])[-1]["data"]
-        out.append({
-            "temperature_2m": data["instant"]["details"]["air_temperature"],
-            "wind_speed_10m": data["instant"]["details"]["wind_speed"] * 3.6,
-            "weather_code": code(data.get("next_1_hours", {}).get("summary", {}).get("symbol_code", "cloudy")),
-        })
-    return out
+    lat = ",".join(str(c[1]) for c in CITIES)
+    lon = ",".join(str(c[2]) for c in CITIES)
+    url = ("https://api.open-meteo.com/v1/forecast"
+           f"?latitude={lat}&longitude={lon}"
+           "&current=temperature_2m,weather_code,wind_speed_10m")
+    with urllib.request.urlopen(url, timeout=30) as r:
+        return [d["current"] for d in json.load(r)]
 
 
 def font(size, bold=False):
@@ -97,10 +77,10 @@ def table(data):
     d = ImageDraw.Draw(img)
     now = datetime.now(timezone(timedelta(hours=4)))
     d.rounded_rectangle((30, 20, 1250, 660), 20, fill=(5, 20, 50, 165))
-    d.text((50, 30), "SGM TV | Погода в Грузии", font=font(44, True), fill="white")
+    d.text((50, 30), "SGM TV  |  Погода в Грузии", font=font(44, True), fill="white")
     d.text((50, 95), "Stepanyan Global Media · обновлено " + now.strftime("%d.%m.%Y %H:%M"),
            font=font(24), fill=(170, 200, 255))
-    d.text((1236, 100), "Данные: MET Norway (CC BY 4.0)", font=font(20), fill=(170, 200, 255), anchor="ra")
+    d.text((970, 100), "Данные: Open-Meteo.com", font=font(20), fill=(170, 200, 255))
     for i, ((city, _, _), w) in enumerate(zip(CITIES, data)):
         y = 145 + i * 51
         d.text((50, y), city, font=font(30, True), fill="white")
@@ -111,10 +91,10 @@ def table(data):
 
 
 def ticker(data):
-    text = " • ".join(
+    text = "   •   ".join(
         f"{c[0]} {round(w['temperature_2m']):+d}°C, {sky(w['weather_code']).lower()}"
         for c, w in zip(CITIES, data))
-    text = "SGM TV — Stepanyan Global Media • " + text + " • "
+    text = "SGM TV — Stepanyan Global Media   •   " + text + "   •   "
     f = font(28, True)
     img = Image.new("RGB", (int(f.getlength(text)), 52), (190, 30, 45))
     ImageDraw.Draw(img).text((0, 10), text, font=f, fill="white")
@@ -186,28 +166,7 @@ def add_intro(promo, video):
     shutil.move("intro.mp4", video)
 
 
-# Эфир с 09:00 до 00:00 по Грузии (время Тбилиси, UTC+4)
-START, END = 9, 24
-
-# ==========================================================================
-#  РАСПИСАНИЕ ПО ЧАСАМ (время Грузии)
-#  (с какого часа, до какого часа, что показывать)
-#    "music"   - музыкальные клипы
-#    "weather" - погода
-#    "film"    - фильмы (короткие, до 20 минут)
-#  Часы должны идти подряд без дыр, от START до END.
-#  Если фильмов нет, вместо них идёт музыка, а если нет музыки - погода.
-#  После клипа или фильма показывается реклама (если она есть).
-# ==========================================================================
-SCHEDULE = [
-    (9, 12, "music"),
-    (12, 13, "weather"),
-    (13, 15, "film"),
-    (15, 18, "music"),
-    (18, 19, "weather"),
-    (19, 22, "film"),
-    (22, 24, "music"),
-]
+START, END = 9, 24  # эфир с 09:00 до 00:00 по Грузии
 
 
 def read_list():
@@ -215,7 +174,7 @@ def read_list():
     if os.path.exists("list.txt"):
         for row in open("list.txt", encoding="utf-8-sig"):
             parts = [p.strip() for p in row.split("|")]
-            if len(parts) == 3 and not row.startswith("#") and parts[2].startswith("http") and not parts[2].endswith("..."):
+            if len(parts) == 3 and not row.startswith("#") and parts[2].startswith("http"):
                 group = parts[0].lower()
                 kind = "ads" if group == "реклама" else "films" if group.startswith("фильм") else "music"
                 found[kind].append(parts)
@@ -294,30 +253,18 @@ def pieces(block):
     return out
 
 
-def day(blocks, card):
-    """Сутки, начиная с START: программа по SCHEDULE, потом ночные полосы."""
+def day(cycle, card):
+    """Сутки, начиная с 09:00: программа до 00:00, потом полосы."""
     plan, clock = [], 0.0
-
-    def add(block, until):
-        nonlocal clock
-        for j, (length, rows) in enumerate(pieces(block)):
-            if clock >= until:
-                break
-            plan.append((clock, length, rows, j == 0))
-            clock += length
-
-    for start, end, kind in SCHEDULE:
-        until = (end - START) * 3600
-        items = blocks.get(kind) or blocks.get("music") or blocks["weather"]
-        ads = blocks.get("ads") or []
+    for blocks, until in ((cycle, (END - START) * 3600), ([card], 24 * 3600)):
         n = 0
         while clock < until:
-            add(items[n % len(items)], until)
-            if kind != "weather" and ads and clock < until:
-                add(ads[n % len(ads)], until)
+            for j, (length, rows) in enumerate(pieces(blocks[n % len(blocks)])):
+                if clock >= until:
+                    break
+                plan.append((clock, length, rows, j == 0))
+                clock += length
             n += 1
-    while clock < 24 * 3600:  # ночь: цветные полосы
-        add(card, 24 * 3600)
     return plan
 
 
@@ -341,7 +288,7 @@ def local_music():
         img = backgrounds()[i % len(backgrounds())].copy()
         d = ImageDraw.Draw(img, "RGBA")
         d.rectangle((0, 540, 1280, 660), fill=(5, 20, 50, 200))
-        d.text((640, 600), "SGM TV • Музыка", font=font(52, True), fill="white", anchor="mm")
+        d.text((640, 600), "SGM TV  •  Музыка", font=font(52, True), fill="white", anchor="mm")
         img.save("music.png")
         long = minutes(name)
         if long:
@@ -365,7 +312,7 @@ def local_ads():
 
 
 def channel(now=None):
-    """Эфир по расписанию SCHEDULE: погода, музыка, фильмы, реклама."""
+    """Программа сама: погода, музыка, реклама, фильм, реклама и по кругу."""
     os.makedirs("site/ch", exist_ok=True)
     music, ads, films = read_list()
     music = local_music() + music
@@ -375,19 +322,24 @@ def channel(now=None):
     adverts = [x for x in (cut(v[2], f"ad{i}") for i, v in enumerate(ads[:5])) if x]
     short = [v for v in films if (minutes(v[2]) or 999) <= 20]
     movies = [x for x in (cut(v[2], f"film{i}") for i, v in enumerate(short[:3])) if x]
-
-    if not weather:
-        raise SystemExit("не удалось собрать погоду")
-    blocks = {"weather": [weather], "music": clips, "film": movies, "ads": adverts}
-
+    cycle = []
+    for i in range(max(len(clips), len(movies), 1)):
+        cycle.append(weather)
+        for part in (clips, movies):
+            if part:
+                cycle.append(part[i % len(part)])
+                if adverts:
+                    cycle.append(adverts[(len(cycle) // 2) % len(adverts)])
+    if not clips and not movies:
+        cycle += adverts
     # эфир начинается с того места, которое идёт по расписанию сейчас
-    plan = day(blocks, testcard())
+    plan = day(cycle, testcard())
     now = now or datetime.now(timezone(timedelta(hours=4)))
     passed = (now.hour * 3600 + now.minute * 60 + now.second - START * 3600) % 86400
     first = next((i for i, p in enumerate(plan) if p[0] + p[1] > passed), 0)
     lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:7",
              "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD"]
-    for n, (_, _, rows, new) in enumerate((plan[first:] + plan[:first]) * 2):
+    for n, (_, _, rows, new) in enumerate(plan[first:] + plan[:first]):
         if n and new:
             lines.append("#EXT-X-DISCONTINUITY")
         lines += rows

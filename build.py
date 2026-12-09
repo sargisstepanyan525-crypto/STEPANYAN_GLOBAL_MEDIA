@@ -1,4 +1,6 @@
-import json, math, os, random, shutil, subprocess, urllib.request
+import email.utils, html, itertools, json, math, os, random, re, shutil, struct, subprocess, urllib.request, wave
+import xml.etree.ElementTree as ET
+from urllib.parse import urlparse
 from datetime import datetime, timedelta, timezone
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
@@ -273,18 +275,24 @@ START, END = 9, 24
 #  (с какого часа, до какого часа, что показывать)
 #    "music"   - музыкальные клипы
 #    "weather" - погода
+#    "news"    - выпуск новостей SGM NEWS (один раз, начало и конец совпадают)
 #    "film"    - фильмы (короткие, до 20 минут)
 #  Часы должны идти подряд без дыр, от START до END.
 #  Если фильмов нет, вместо них идёт музыка, а если нет музыки - погода.
 #  После клипа или фильма показывается реклама (если она есть).
 # ==========================================================================
 SCHEDULE = [
+    (9, 9, "news"),
     (9, 12, "music"),
+    (12, 12, "news"),
     (12, 13, "weather"),
     (13, 15, "film"),
+    (15, 15, "news"),
     (15, 18, "music"),
+    (18, 18, "news"),
     (18, 19, "weather"),
     (19, 22, "film"),
+    (22, 22, "news"),
     (22, 24, "music"),
 ]
 
@@ -398,8 +406,14 @@ def day(blocks, card):
             plan.append((clock, length, rows, j == 0))
             clock += length
 
+    bulletin = 0
     for start, end, kind in SCHEDULE:
         until = (end - START) * 3600
+        if kind == "news":  # выпуск новостей: играет один раз целиком
+            if blocks.get("news"):
+                add(blocks["news"][bulletin % len(blocks["news"])], float("inf"))
+                bulletin += 1
+            continue
         items = blocks.get(kind) or blocks.get("music") or blocks["weather"]
         ads = blocks.get("ads") or []
         n = 0
@@ -456,6 +470,255 @@ def local_ads():
     return out
 
 
+# ==========================================================================
+#  НОВОСТИ SGM NEWS: открытые источники, голос ИИ, заставка перед выпуском
+#  Источники берутся из файла news.txt (строка: Название | ссылка на RSS)
+# ==========================================================================
+NEWS_PER = 3  # новостей в одном выпуске
+DEFAULT_FEEDS = [
+    ("Служба новостей ООН", "https://news.un.org/feed/subscribe/ru/news/all/rss.xml"),
+    ("Global Voices", "https://ru.globalvoices.org/feed/"),
+]
+AGENT = {"User-Agent": "SGM-TV/1.0 (news reader)"}
+
+
+def read_feeds():
+    feeds = []
+    if os.path.exists("news.txt"):
+        for row in open("news.txt", encoding="utf-8-sig"):
+            parts = [p.strip() for p in row.split("|")]
+            if len(parts) >= 2 and not row.startswith("#") and parts[1].startswith("http") \
+                    and not parts[1].endswith("..."):
+                feeds.append((parts[0], parts[1]))
+    return feeds or DEFAULT_FEEDS
+
+
+def clean(text):
+    text = html.unescape(re.sub(r"<[^>]+>", " ", text or ""))
+    text = re.sub(r"https?://\S+", " ", text)
+    text = re.sub(r"(?i)(The post .*? appeared first on .*|Читать далее.*|Read more.*)$", "", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def short_text(text, limit=380):
+    out = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        if out and len(out) + len(sentence) > limit:
+            break
+        out += (" " if out else "") + sentence
+    return out[:limit + 80]
+
+
+def russian(text):
+    letters = [c for c in text if c.isalpha()]
+    return bool(letters) and sum("а" <= c.lower() <= "я" or c.lower() == "ё" for c in letters) / len(letters) > 0.6
+
+
+def child(el, names):
+    for c in el:
+        if c.tag.split("}")[-1] in names and (c.text or "").strip():
+            return c.text
+    return ""
+
+
+def when(text):
+    try:
+        return email.utils.parsedate_to_datetime(text).timestamp()
+    except Exception:
+        try:
+            return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+        except Exception:
+            return 0
+
+
+def fetch_news():
+    """Свежие новости из всех источников: список словарей, источники вперемешку."""
+    per_source = []
+    for name, url in read_feeds():
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=25) as r:
+                root = ET.fromstring(r.read())
+        except Exception as error:
+            print("Новости: лента не открылась:", name, error)
+            continue
+        items = []
+        for el in root.iter():
+            if el.tag.split("}")[-1] not in ("item", "entry"):
+                continue
+            title = clean(child(el, ("title",)))
+            body = short_text(clean(child(el, ("description", "summary", "content", "encoded"))))
+            if title and russian(title) and (not body or russian(body)):
+                items.append({"source": name, "site": urlparse(url).netloc.replace("www.", ""),
+                              "title": title, "text": "" if body.startswith(title) else body,
+                              "time": when(child(el, ("pubDate", "published", "updated", "date")))})
+        items.sort(key=lambda x: x["time"], reverse=True)
+        per_source.append(items[:12])
+    pool, seen = [], set()
+    for group in itertools.zip_longest(*per_source):
+        for item in group:
+            if item and item["title"] not in seen:
+                seen.add(item["title"])
+                pool.append(item)
+    return pool
+
+
+def ensure_voice():
+    if shutil.which("espeak-ng"):
+        return True
+    for cmd in (["sudo", "apt-get", "update", "-qq"], ["sudo", "apt-get", "install", "-y", "-qq", "espeak-ng"]):
+        subprocess.run(cmd, capture_output=True)
+    return bool(shutil.which("espeak-ng"))
+
+
+def speak(text, out):
+    """Голос ИИ: озвучивает текст, пишет wav 44.1 кГц, возвращает длину в секундах."""
+    open("say.txt", "w", encoding="utf-8").write(text)
+    subprocess.run(["espeak-ng", "-v", "ru", "-s", "150", "-p", "45", "-f", "say.txt", "-w", "say.wav"],
+                   check=True)
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "say.wav",
+                    "-af", "highpass=f=90,lowpass=f=7600,acompressor=threshold=0.1:ratio=3,volume=2.2",
+                    "-ar", "44100", "-ac", "2", out], check=True)
+    return (minutes(out) or 0) * 60
+
+
+def wrap(d, text, f, width, lines):
+    words, rows, row = text.split(), [], ""
+    for w in words:
+        if d.textlength((row + " " + w).strip(), font=f) <= width:
+            row = (row + " " + w).strip()
+        else:
+            rows.append(row)
+            row = w
+    rows.append(row)
+    if len(rows) > lines:
+        rows = rows[:lines]
+        rows[-1] = rows[-1].rstrip(" ,.;:") + "…"
+    return rows
+
+
+def slide(item, number, total, out):
+    img = gradient()
+    d = ImageDraw.Draw(img, "RGBA")
+    d.rectangle((0, 0, W, H), fill=(40, 0, 10, 110))
+    d.rounded_rectangle((40, 32, 290, 96), 16, fill=(200, 30, 50, 255), outline=GOLD + (255,), width=3)
+    d.text((165, 64), "SGM NEWS", font=font(32, True), fill="white", anchor="mm")
+    now = datetime.now(timezone(timedelta(hours=4)))
+    d.text((1240, 64), f"{now.day} {MONTHS[now.month - 1]}  ·  новость {number} из {total}",
+           font=font(26), fill=(215, 228, 255), anchor="rm")
+    head = font(56, True)
+    rows = wrap(d, item["title"], head, 1160, 4)
+    y = 150
+    for row in rows:
+        d.text((60, y), row, font=head, fill="white")
+        y += 70
+    if item["text"]:
+        body = font(32)
+        y += 18
+        d.line((60, y, 260, y), fill=GOLD + (255,), width=4)
+        y += 24
+        for row in wrap(d, item["text"], body, 1160, max(2, (610 - y) // 44)):
+            d.text((60, y), row, font=body, fill=(205, 220, 250))
+            y += 44
+    d.rectangle((0, 640, W, H), fill=(12, 18, 48, 255))
+    d.rectangle((0, 640, W, 644), fill=GOLD + (255,))
+    d.text((40, 682), "Источник:", font=font(28), fill=(185, 205, 245), anchor="lm")
+    d.text((215, 682), f"{item['source']}  ·  {item['site']}", font=font(30, True), fill="white", anchor="lm")
+    img.save(out)
+
+
+def jingle(path):
+    """Короткая мелодия заставки SGM NEWS (рисуется кодом, без чужих записей)."""
+    rate, total = 44100, 6.0
+    data = [0.0] * int(rate * total)
+    for start, freq, length, amp in ((0.0, 523.25, 1.2, 0.30), (0.25, 659.25, 1.2, 0.30),
+                                     (0.5, 783.99, 1.2, 0.30), (0.75, 1046.5, 1.6, 0.30),
+                                     (2.4, 523.25, 3.2, 0.22), (2.4, 659.25, 3.2, 0.22),
+                                     (2.4, 783.99, 3.2, 0.22), (2.4, 1046.5, 3.2, 0.2)):
+        for i in range(int(rate * length)):
+            t = i / rate
+            env = min(1, t * 80) * math.exp(-t * (1.8 if length < 2 else 0.9))
+            k = int(rate * start) + i
+            if k < len(data):
+                data[k] += amp * env * (math.sin(6.2832 * freq * t) + 0.3 * math.sin(12.5664 * freq * t))
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"".join(struct.pack("<h", int(max(-1, min(1, v)) * 32000)) for v in data))
+
+
+def news_intro(out):
+    """Заставка SGM NEWS, 6 секунд, со звуком."""
+    jingle("jingle.wav")
+    base = gradient()
+    ff = subprocess.Popen([
+        "ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+        "-r", "25", "-i", "-", "-i", "jingle.wav", "-t", "6", "-c:v", "libx264", "-preset", "veryfast",
+        "-crf", "24", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", out],
+        stdin=subprocess.PIPE)
+    big, mid = font(170, True), font(44, True)
+    for f in range(150):
+        t = f / 25
+        frame = base.copy()
+        d = ImageDraw.Draw(frame, "RGBA")
+        d.rectangle((0, 0, W, H), fill=(60, 0, 15, 120))
+        for k in range(7):  # световые полосы
+            x = ((t * 420 + k * 260) % (W + 600)) - 300
+            d.polygon([(x, 0), (x + 90, 0), (x - 160, H), (x - 250, H)], fill=(255, 215, 90, 22))
+        ease = lambda a: 1 - (1 - min(1, max(0, a))) ** 3
+        sx = -500 + 500 * ease((t - 0.3) / 0.8)
+        nx = 500 - 500 * ease((t - 0.6) / 0.8)
+        d.text((W / 2 - 40 + sx, 300), "SGM", font=big, fill="white", anchor="rm")
+        d.text((W / 2 + 40 + nx, 300), "NEWS", font=big, fill=GOLD, anchor="lm")
+        width = int(620 * ease((t - 1.6) / 0.7))
+        d.rectangle((W / 2 - width, 410, W / 2 + width, 418), fill=(200, 30, 50, 255))
+        d.text((W / 2, 480), "НОВОСТИ ДНЯ", font=mid, fill=(255, 255, 255, int(255 * ease((t - 2.2) / 0.6))),
+               anchor="mm")
+        d.text((W / 2, 650), "Источники указываем в каждом сюжете", font=font(26),
+               fill=(205, 220, 250, int(200 * ease((t - 2.6) / 0.6))), anchor="mm")
+        ff.stdin.write(frame.tobytes())
+    ff.stdin.close()
+    if ff.wait() != 0:
+        raise SystemExit("ffmpeg error (заставка новостей)")
+
+
+def concat(files, out):
+    open("parts.txt", "w").write("".join(f"file '{os.path.abspath(f)}'\n" for f in files))
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "parts.txt",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p", "-r", "25",
+                    "-c:a", "aac", "-ar", "44100", "-ac", "2", out], check=True)
+
+
+def build_news(count):
+    """Выпуски новостей: список блоков эфира. Пустой список, если нет новостей или голоса."""
+    try:
+        pool = fetch_news()
+        if not pool or not ensure_voice():
+            print("Новости: пропускаю (нет новостей или голоса)")
+            return []
+        bulletins = min(count, max(1, math.ceil(len(pool) / NEWS_PER)))
+        news_intro("news_intro.mp4")
+        blocks = []
+        for b in range(bulletins):
+            parts = ["news_intro.mp4"]
+            chosen = [pool[(b * NEWS_PER + j) % len(pool)] for j in range(min(NEWS_PER, len(pool)))]
+            for j, item in enumerate(chosen):
+                tag = f"n{b}_{j}"
+                said = "Источник: " + item["source"] + ". " + item["title"] + ". " + item["text"]
+                seconds = speak(said, tag + ".wav")
+                slide(item, j + 1, len(chosen), tag + ".png")
+                still(tag + ".png", ["-i", tag + ".wav"], tag + ".mp4", ["-t", f"{seconds + 1.0:.2f}"])
+                parts.append(tag + ".mp4")
+            concat(parts, f"bulletin{b}.mp4")
+            block = cut(f"bulletin{b}.mp4", f"news{b}", badge=False)
+            if block:
+                blocks.append(block)
+        return blocks
+    except Exception as error:  # новости не должны ломать эфир
+        print("Новости: ошибка, эфир идёт без них:", error)
+        return []
+
+
 def channel(now=None):
     """Эфир по расписанию SCHEDULE: погода, музыка, фильмы, реклама."""
     os.makedirs("site/ch", exist_ok=True)
@@ -470,7 +733,8 @@ def channel(now=None):
 
     if not weather:
         raise SystemExit("не удалось собрать погоду")
-    blocks = {"weather": [weather], "music": clips, "film": movies, "ads": adverts}
+    news = build_news(sum(1 for x in SCHEDULE if x[2] == "news"))
+    blocks = {"weather": [weather], "music": clips, "film": movies, "ads": adverts, "news": news}
 
     # эфир начинается с того места, которое идёт по расписанию сейчас
     plan = day(blocks, testcard())

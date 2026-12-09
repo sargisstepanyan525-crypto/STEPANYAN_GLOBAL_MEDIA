@@ -1,1 +1,3 @@
-Музыка | Моя песня | https://github.com/sargisstepanyan525-crypto/STEPANYAN_GLOBAL_MEDIA/releases/download/v1/klip1.mp4
+Музыка | Моя песня | https://raw.githubusercontent.com/sargisstepanyan525-crypto/STEPANYAN_GLOBAL_MEDIA/main/klip1.mp4
+Мультики | Котёнок | https://raw.githubusercontent.com/sargisstepanyan525-crypto/STEPANYAN_GLOBAL_MEDIA/main/mult1.mp4
+Мультики | Снеговик | https://raw.githubusercontent.com/sargisstepanyan525-crypto/STEPANYAN_GLOBAL_MEDIA/main/mult2.mp4

@@ -809,6 +809,8 @@ def playlist():
     stamp = datetime.now().strftime("%Y%m%d%H%M")
     lines = ["#EXTM3U",
              '#EXTINF:-1 group-title="SGM TV",SGM TV',
+             "http://145.241.170.22:8888/main/index.m3u8",
+             '#EXTINF:-1 group-title="SGM TV",SGM TV (резерв)',
              BASE + "live.m3u8?v=" + stamp]
     for group, name, url in read_list()[2]:  # фильмы можно включить и отдельно
         lines += [f'#EXTINF:-1 group-title="{group}",{name}', url]
@@ -841,3 +843,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+

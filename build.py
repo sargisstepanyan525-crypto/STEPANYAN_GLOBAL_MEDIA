@@ -1,3 +1,4 @@
+import time
 import email.utils, html, itertools, json, math, os, random, re, shutil, struct, subprocess, urllib.request, wave
 import xml.etree.ElementTree as ET
 from urllib.parse import urlparse
@@ -43,8 +44,16 @@ def fetch():
     out = []
     for _, lat, lon in CITIES:
         url = f"https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={lat}&lon={lon}"
-        with urllib.request.urlopen(urllib.request.Request(url, headers=agent), timeout=30) as r:
-            series = json.load(r)["properties"]["timeseries"]
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=agent), timeout=30) as r:
+                    series = json.load(r)["properties"]["timeseries"]
+                break
+            except Exception as error:
+                if attempt == 2:
+                    raise
+                print("Погода: повтор", error)
+                time.sleep(3)
         data = ([x for x in series if x["time"] <= now] or series[:1])[-1]["data"]
         out.append({
             "temperature_2m": data["instant"]["details"]["air_temperature"],
@@ -337,9 +346,9 @@ def cut(source, name, badge=True):
         "-map", "[v]" if badge else "0:v:0", "-map", "0:a:0?" if has_sound(source) else "1:a",
         "-shortest", "-t", "1200"] + (["-filter_complex", fix] if badge else ["-vf", fix]) + [
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
-        "-force_key_frames", "expr:gte(t,n_forced*6)",
+        "-force_key_frames", "expr:gte(t,n_forced*10)",
         "-c:a", "aac", "-ar", "44100", "-ac", "2",
-        "-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod",
+        "-f", "hls", "-hls_time", "10", "-hls_playlist_type", "vod",
         "-hls_segment_filename", f"site/ch/{name}_%03d.ts", index])
     if done.returncode != 0:
         print("Не удалось открыть видео, пропускаю:", source)
@@ -412,7 +421,7 @@ def day(blocks, card):
 
     for start, end, kind in SCHEDULE:
         until = (end - START) * 3600
-        items = blocks.get(kind) or blocks.get("music") or blocks["weather"]
+        items = blocks.get(kind) or blocks.get("music") or blocks.get("weather") or [card]
         ads = blocks.get("ads") or []
         n = 0
         while clock < until:
@@ -564,20 +573,48 @@ def fetch_news():
 
 
 def ensure_voice():
-    if shutil.which("espeak-ng"):
+    """Нужен хотя бы один голос: нейросетевой (edge-tts) или запасной espeak-ng."""
+    if shutil.which("espeak-ng") or shutil.which("edge-tts"):
         return True
     for cmd in (["sudo", "apt-get", "update", "-qq"], ["sudo", "apt-get", "install", "-y", "-qq", "espeak-ng"]):
         subprocess.run(cmd, capture_output=True)
     return bool(shutil.which("espeak-ng"))
 
 
+VOICE = os.environ.get("SGM_VOICE", "ru-RU-DmitryNeural")  # или ru-RU-SvetlanaNeural (женский)
+
+
+def say_text(text):
+    """Подготовка текста для диктора: числа, знаки, пауза между заголовком и текстом."""
+    text = text.replace("%", " процентов").replace("&", " и ").replace("№", "номер ")
+    text = re.sub(r"\s+", " ", text)
+    return text.replace(". ", ". ... ")
+
+
 def speak(text, out):
-    """Голос ИИ: озвучивает текст, пишет wav 44.1 кГц, возвращает длину в секундах."""
+    """Голос диктора. Сначала нейросеть (живой голос), если не вышло — espeak-ng.
+    Пишет wav 44.1 кГц, возвращает длину в секундах."""
+    text = say_text(text)
     open("say.txt", "w", encoding="utf-8").write(text)
-    subprocess.run(["espeak-ng", "-v", "ru", "-s", "150", "-p", "45", "-f", "say.txt", "-w", "say.wav"],
-                   check=True)
+    done = False
+    if shutil.which("edge-tts"):
+        for attempt in range(3):
+            r = subprocess.run(["edge-tts", "--voice", VOICE, "--rate=-4%", "--file", "say.txt",
+                                "--write-media", "say.mp3"], capture_output=True)
+            if r.returncode == 0 and os.path.exists("say.mp3") and os.path.getsize("say.mp3") > 2000:
+                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "say.mp3", "say.wav"], check=True)
+                done = True
+                break
+            time.sleep(2)
+        if not done:
+            print("Голос: нейросеть недоступна, использую запасной")
+    if not done:
+        subprocess.run(["espeak-ng", "-v", "ru", "-s", "150", "-p", "45", "-f", "say.txt", "-w", "say.wav"],
+                       check=True)
+    if os.path.exists("say.mp3"):
+        os.remove("say.mp3")
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "say.wav",
-                    "-af", "highpass=f=90,lowpass=f=7600,acompressor=threshold=0.1:ratio=3,volume=2.2",
+                    "-af", "highpass=f=70,acompressor=threshold=0.1:ratio=3,loudnorm=I=-16:TP=-1.5",
                     "-ar", "44100", "-ac", "2", out], check=True)
     return (minutes(out) or 0) * 60
 
@@ -598,32 +635,42 @@ def wrap(d, text, f, width, lines):
 
 
 def slide(item, number, total, out):
-    img = gradient()
-    d = ImageDraw.Draw(img, "RGBA")
-    d.rectangle((0, 0, W, H), fill=(40, 0, 10, 110))
-    d.rounded_rectangle((40, 32, 290, 96), 16, fill=(200, 30, 50, 255), outline=GOLD + (255,), width=3)
-    d.text((165, 64), "SGM NEWS", font=font(32, True), fill="white", anchor="mm")
+    """Кадр новости в стиле телеканала: фон, плашка SGM NEWS, заголовок, нижняя треть с источником."""
+    base = gradient().convert("RGBA")
+    over = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(over)
+    d.rectangle((0, 0, W, H), fill=(20, 0, 8, 120))
+    d.rectangle((0, 0, W, 112), fill=(8, 12, 36, 235))                 # верхняя панель
+    d.rectangle((0, 112, W, 117), fill=GOLD + (255,))
+    d.rectangle((40, 150, 50, 560), fill=(200, 30, 50, 255))          # красная полоса слева
+    d.rounded_rectangle((40, 24, 300, 88), 12, fill=(200, 30, 50, 255))
+    d.rectangle((0, 604, W, H), fill=(8, 12, 36, 245))                # нижняя треть
+    d.rectangle((0, 604, W, 609), fill=GOLD + (255,))
+    d.rounded_rectangle((40, 628, 250, 690), 10, fill=(200, 30, 50, 255))
+    img = Image.alpha_composite(base, over).convert("RGB")
+    d = ImageDraw.Draw(img)
+    d.text((170, 56), "SGM NEWS", font=font(34, True), fill="white", anchor="mm")
     now = datetime.now(timezone(timedelta(hours=4)))
-    d.text((1240, 64), f"{now.day} {MONTHS[now.month - 1]}  ·  новость {number} из {total}",
-           font=font(26), fill=(215, 228, 255), anchor="rm")
-    head = font(56, True)
-    rows = wrap(d, item["title"], head, 1160, 4)
+    d.text((1240, 40), f"{now.day} {MONTHS[now.month - 1]}  ·  {now:%H:%M}", font=font(30, True),
+           fill="white", anchor="rm")
+    d.text((1240, 84), f"сюжет {number} из {total}", font=font(24), fill=(190, 208, 245), anchor="rm")
+    d.text((600, 56), "ГЛАВНОЕ", font=font(26, True), fill=GOLD, anchor="mm")
+    head = font(54, True)
+    rows = wrap(d, item["title"], head, 1120, 4)
     y = 150
     for row in rows:
-        d.text((60, y), row, font=head, fill="white")
-        y += 70
+        d.text((76, y + 2), row, font=head, fill=(0, 0, 0))
+        d.text((74, y), row, font=head, fill="white")
+        y += 66
     if item["text"]:
-        body = font(32)
-        y += 18
-        d.line((60, y, 260, y), fill=GOLD + (255,), width=4)
-        y += 24
-        for row in wrap(d, item["text"], body, 1160, max(2, (610 - y) // 44)):
-            d.text((60, y), row, font=body, fill=(205, 220, 250))
-            y += 44
-    d.rectangle((0, 640, W, H), fill=(12, 18, 48, 255))
-    d.rectangle((0, 640, W, 644), fill=GOLD + (255,))
-    d.text((40, 682), "Источник:", font=font(28), fill=(185, 205, 245), anchor="lm")
-    d.text((215, 682), f"{item['source']}  ·  {item['site']}", font=font(30, True), fill="white", anchor="lm")
+        body = font(30)
+        y += 14
+        for row in wrap(d, item["text"], body, 1120, max(1, (590 - y) // 42)):
+            d.text((76, y), row, font=body, fill=(215, 228, 252))
+            y += 42
+    d.text((145, 659), "ИСТОЧНИК", font=font(24, True), fill="white", anchor="mm")
+    d.text((275, 659), f"{item['source']}  ·  {item['site']}", font=font(30, True), fill="white", anchor="lm")
+    d.text((1240, 659), "SGM TV", font=font(30, True), fill=GOLD, anchor="rm")
     img.save(out)
 
 
@@ -720,31 +767,36 @@ def build_news(count):
         return []
 
 
+HORIZON_HOURS = 4  # длина плейлиста; свежий собирается каждые 15 минут
+
+
 def channel(now=None):
     """Эфир по расписанию SCHEDULE: погода, музыка, фильмы, реклама."""
     os.makedirs("site/ch", exist_ok=True)
     music, ads, films = read_list()
     music = local_music() + music
     ads = local_ads() + ads
-    weather = cut("site/meteo.mp4", "meteo", badge=False)  # внутри уже есть заставка канала
+    weather = cut("site/meteo.mp4", "meteo", badge=False) if os.path.exists("site/meteo.mp4") else []  # внутри уже есть заставка канала
     clips = [x for x in (cut(v[2], f"music{i}") for i, v in enumerate(music[:10])) if x]
     adverts = [x for x in (cut(v[2], f"ad{i}") for i, v in enumerate(ads[:5])) if x]
     short = [v for v in films if (minutes(v[2]) or 999) <= 20]
     movies = [x for x in (cut(v[2], f"film{i}") for i, v in enumerate(short[:3])) if x]
 
-    if not weather:
-        raise SystemExit("не удалось собрать погоду")
     news = build_news(NEWS_BULLETINS)
-    blocks = {"weather": [weather], "music": clips, "film": movies, "ads": adverts, "news": news}
+    blocks = {"weather": [weather] if weather else [], "music": clips, "film": movies, "ads": adverts, "news": news}
 
     # эфир начинается с того места, которое идёт по расписанию сейчас
     plan = day(blocks, testcard())
     now = now or datetime.now(timezone(timedelta(hours=4)))
     passed = (now.hour * 3600 + now.minute * 60 + now.second - START * 3600) % 86400
     first = next((i for i, p in enumerate(plan) if p[0] + p[1] > passed), 0)
-    lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:7",
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:11",
              "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD"]
-    for n, (_, _, rows, new) in enumerate((plan[first:] + plan[:first]) * 2):
+    total = 0.0
+    for n, (_, length, rows, new) in enumerate((plan[first:] + plan[:first]) * 2):
+        if total >= HORIZON_HOURS * 3600:
+            break
+        total += length
         if n and new:
             lines.append("#EXT-X-DISCONTINUITY")
         lines += rows
@@ -766,19 +818,23 @@ def playlist():
 
 def main():
     os.makedirs("site", exist_ok=True)
-    animate(fetch(), "loop.mp4")
-    subprocess.run([
-        "ffmpeg", "-y", "-loglevel", "error",
-        "-stream_loop", "-1", "-i", "loop.mp4",
-        "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
-        "-t", "120", "-c:v", "copy", "-c:a", "aac", "-movflags", "+faststart",
-        "site/meteo.mp4"], check=True)
-    if os.path.exists("promo.mp4"):
+    try:
+        animate(fetch(), "loop.mp4")
+        subprocess.run([
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-stream_loop", "-1", "-i", "loop.mp4",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+            "-t", "120", "-c:v", "copy", "-c:a", "aac", "-movflags", "+faststart",
+            "site/meteo.mp4"], check=True)
+    except Exception as error:  # нет погоды — эфир идёт без неё
+        print("Погода: пропускаю выпуск:", error)
+    if os.path.exists("site/meteo.mp4") and os.path.exists("promo.mp4"):
         try:
             add_intro("promo.mp4", "site/meteo.mp4")
         except subprocess.CalledProcessError:
             print("promo.mp4 не читается, эфир идёт без заставки")
-    shutil.copy("weather.png", "site/weather.png")
+    if os.path.exists("weather.png"):
+        shutil.copy("weather.png", "site/weather.png")
     channel()
     playlist()
 

@@ -1,0 +1,29 @@
+name: SGM TV
+on:
+  workflow_dispatch:
+  push:
+  schedule:
+  - cron: "7,22,37,52 * * * *"
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  tv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg python3-pil fonts-dejavu-core espeak-ng
+      - run: pip install --user edge-tts || true
+      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: /usr/bin/python3 build.py
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4

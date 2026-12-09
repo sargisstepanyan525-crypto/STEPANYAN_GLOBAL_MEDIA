@@ -60,26 +60,24 @@ def font(size, bold=False):
 FPS, SECONDS, W, H = 25, 20, 1280, 720
 
 
-def mountains():
-    img = Image.new("RGB", (W, H))
-    d = ImageDraw.Draw(img)
-    for y in range(H):  # небо
-        k = y / H
-        d.line((0, y, W, y), fill=(int(20 + 90 * k), int(50 + 120 * k), int(110 + 110 * k)))
-    layers = [
-        ((105, 135, 180), [(0, 430), (170, 250), (330, 400), (520, 190), (700, 390), (900, 230), (1100, 400), (1280, 270)]),
-        ((60, 90, 135), [(0, 520), (250, 370), (430, 500), (650, 330), (860, 510), (1080, 380), (1280, 500)]),
-        ((25, 50, 80), [(0, 610), (200, 540), (450, 640), (750, 520), (1000, 630), (1280, 560)]),
-    ]
-    for color, ridge in layers:
-        d.polygon(ridge + [(W, H), (0, H)], fill=color)
-        if color[2] > 100:  # снежные вершины
-            for (x0, y0), (x, y), (x1, y1) in zip(ridge, ridge[1:], ridge[2:]):
-                if y < y0 and y < y1:
-                    a, c = 55 / (y0 - y), 55 / (y1 - y)
-                    d.polygon([(x, y), (x + (x1 - x) * c, y + 55), (x, y + 38),
-                               (x + (x0 - x) * a, y + 55)], fill=(235, 242, 250))
-    return img
+MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля",
+          "августа", "сентября", "октября", "ноября", "декабря"]
+GOLD = (255, 215, 90)
+
+
+def gradient():
+    corners = Image.new("RGB", (2, 2))
+    for xy, c in (((0, 0), (10, 20, 62)), ((1, 0), (58, 22, 96)),
+                  ((0, 1), (6, 66, 104)), ((1, 1), (22, 28, 84))):
+        corners.putpixel(xy, c)
+    img = corners.resize((W, H), Image.BICUBIC)
+    sil = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(sil)
+    d.polygon([(0, 560), (180, 470), (330, 540), (540, 430), (760, 540), (980, 450),
+               (1150, 530), (1280, 480), (1280, H), (0, H)], fill=(8, 18, 50, 150))
+    d.polygon([(0, 640), (260, 580), (520, 650), (820, 570), (1060, 640), (1280, 590),
+               (1280, H), (0, H)], fill=(4, 10, 32, 190))
+    return Image.alpha_composite(img.convert("RGBA"), sil).convert("RGB")
 
 
 def backgrounds():
@@ -88,36 +86,115 @@ def backgrounds():
                    if n.lower().startswith("photo") and n.lower().endswith((".jpg", ".jpeg", ".png")))
     photos = [ImageOps.fit(ImageOps.exif_transpose(Image.open(n)).convert("RGB"), (W, H))
               for n in names[:5]]
-    return photos or [mountains()]
+    return photos or [gradient()]
+
+
+def cloud_shape(d, cx, cy, s, color):
+    for dx, dy, r in ((-0.45, 0.1, 0.4), (0.05, -0.15, 0.55), (0.55, 0.12, 0.38)):
+        d.ellipse((cx + (dx - r) * s, cy + (dy - r) * s, cx + (dx + r) * s, cy + (dy + r) * s), fill=color)
+    d.rounded_rectangle((cx - 0.85 * s, cy + 0.1 * s, cx + 0.93 * s, cy + 0.5 * s), int(0.2 * s), fill=color)
+
+
+def sun_shape(d, cx, cy, s):
+    for k in range(8):
+        a = k * math.pi / 4
+        d.line((cx + math.cos(a) * s * 0.72, cy + math.sin(a) * s * 0.72,
+                cx + math.cos(a) * s * 0.98, cy + math.sin(a) * s * 0.98),
+               fill=GOLD + (255,), width=max(3, int(s * 0.1)))
+    d.ellipse((cx - s * 0.5, cy - s * 0.5, cx + s * 0.5, cy + s * 0.5), fill=GOLD + (255,))
+
+
+def icon(d, code, cx, cy, s):
+    white, grey = (245, 248, 255, 255), (190, 200, 220, 255)
+    if code == 0:
+        sun_shape(d, cx, cy, s)
+    elif code == 2:
+        sun_shape(d, cx - s * 0.35, cy - s * 0.3, s * 0.7)
+        cloud_shape(d, cx + s * 0.1, cy + s * 0.15, s * 0.85, white)
+    elif code == 45:
+        for k in range(4):
+            y = cy - s * 0.4 + k * s * 0.3
+            d.rounded_rectangle((cx - s * (0.8 - 0.1 * (k % 2)), y, cx + s * (0.8 - 0.1 * (k % 2)), y + s * 0.13),
+                                int(s * 0.06), fill=grey)
+    else:
+        cloud_shape(d, cx, cy - s * 0.2, s, grey if code in (3, 95) else white)
+        if code == 61:
+            for k in (-0.5, 0, 0.5):
+                d.line((cx + k * s + s * 0.1, cy + s * 0.45, cx + k * s - s * 0.05, cy + s * 0.8),
+                       fill=(90, 175, 255, 255), width=max(3, int(s * 0.1)))
+        elif code == 71:
+            for k in (-0.5, 0, 0.5):
+                r = max(3, int(s * 0.09))
+                d.ellipse((cx + k * s - r, cy + s * 0.62 - r, cx + k * s + r, cy + s * 0.62 + r), fill=white)
+        elif code == 95:
+            d.polygon([(cx + 0.1 * s, cy + 0.3 * s), (cx - 0.2 * s, cy + 0.75 * s), (cx, cy + 0.72 * s),
+                       (cx - 0.1 * s, cy + 1.05 * s), (cx + 0.3 * s, cy + 0.6 * s), (cx + 0.1 * s, cy + 0.62 * s)],
+                      fill=GOLD + (255,))
+
+
+def fit(d, text, size, width, bold=False):
+    while size > 12 and d.textlength(text, font=font(size, bold)) > width:
+        size -= 1
+    return font(size, bold)
+
+
+def card(d, box, radius=24, alpha=40):
+    d.rounded_rectangle(box, radius, fill=(255, 255, 255, alpha), outline=(255, 255, 255, 80), width=2)
+
+
+CARDS = []
 
 
 def table(data):
-    """Прозрачный слой с таблицей погоды."""
+    """Прозрачный слой: шапка, большая карточка Ахалцихе и сетка городов."""
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     now = datetime.now(timezone(timedelta(hours=4)))
-    d.rounded_rectangle((30, 20, 1250, 660), 20, fill=(5, 20, 50, 165))
-    d.text((50, 30), "SGM TV | Погода в Грузии", font=font(44, True), fill="white")
-    d.text((50, 95), "Stepanyan Global Media · обновлено " + now.strftime("%d.%m.%Y %H:%M"),
-           font=font(24), fill=(170, 200, 255))
-    d.text((1236, 100), "Данные: MET Norway (CC BY 4.0)", font=font(20), fill=(170, 200, 255), anchor="ra")
-    for i, ((city, _, _), w) in enumerate(zip(CITIES, data)):
-        y = 145 + i * 51
-        d.text((50, y), city, font=font(30, True), fill="white")
-        d.text((340, y), f"{round(w['temperature_2m']):+d}°C", font=font(30, True), fill=(255, 215, 90))
-        d.text((500, y), sky(w["weather_code"]), font=font(30), fill="white")
-        d.text((970, y), f"ветер {round(w['wind_speed_10m'])} км/ч", font=font(26), fill=(190, 215, 255))
+    d.rectangle((0, 0, W, H), fill=(0, 0, 20, 70))
+    d.rounded_rectangle((30, 24, 215, 94), 16, fill=(200, 30, 50, 255), outline=GOLD + (255,), width=3)
+    d.text((122, 60), "SGM", font=font(34, True), fill="white", anchor="rm")
+    d.text((128, 60), "TV", font=font(34, True), fill=GOLD, anchor="lm")
+    d.text((240, 46), "ПОГОДА В ГРУЗИИ", font=font(38, True), fill="white", anchor="lm")
+    d.text((240, 80), f"{now.day} {MONTHS[now.month - 1]} {now.year}  ·  обновлено {now:%H:%M}",
+           font=font(22), fill=(185, 210, 255), anchor="lm")
+    d.text((1250, 60), "Данные: MET Norway (CC BY 4.0)", font=font(17), fill=(165, 190, 235), anchor="rm")
+    # главная карточка: Ахалцихе
+    (city, _, _), w = CITIES[0], data[0]
+    card(d, (30, 120, 455, 650), 30, 46)
+    d.text((60, 160), "НАШ ГОРОД", font=font(20, True), fill=GOLD, anchor="lm")
+    d.text((60, 205), city, font=font(50, True), fill="white", anchor="lm")
+    d.text((55, 330), f"{round(w['temperature_2m']):+d}°", font=font(130, True), fill=GOLD, anchor="lm")
+    icon(d, w["weather_code"], 335, 450, 95)
+    d.text((60, 500), sky(w["weather_code"]), font=fit(d, sky(w["weather_code"]), 36, 360, True), fill="white", anchor="lm")
+    d.line((60, 540, 425, 540), fill=(255, 255, 255, 70), width=2)
+    d.text((60, 585), f"Ветер {round(w['wind_speed_10m'])} км/ч", font=font(28), fill=(200, 220, 255), anchor="lm")
+    # остальные города
+    CARDS.clear()
+    cw, ch = 248, 166
+    for i in range(1, len(CITIES)):
+        col, row = (i - 1) % 3, (i - 1) // 3
+        x0, y0 = 475 + col * (cw + 15), 120 + row * (ch + 16)
+        CARDS.append((x0, y0, x0 + cw, y0 + ch))
+        (city, _, _), w = CITIES[i], data[i]
+        card(d, (x0, y0, x0 + cw, y0 + ch))
+        d.text((x0 + 20, y0 + 30), city, font=fit(d, city, 28, cw - 40, True), fill="white", anchor="lm")
+        d.text((x0 + 18, y0 + 88), f"{round(w['temperature_2m']):+d}°", font=font(56, True), fill=GOLD, anchor="lm")
+        icon(d, w["weather_code"], x0 + cw - 58, y0 + 82, 34)
+        text = sky(w["weather_code"])
+        d.text((x0 + 20, y0 + 138), text, font=fit(d, text, 20, cw - 40), fill=(215, 228, 255), anchor="lm")
     return img
 
 
 def ticker(data):
-    text = " • ".join(
+    sep = "   ◆   "
+    text = "SGM TV" + sep + sep.join(
         f"{c[0]} {round(w['temperature_2m']):+d}°C, {sky(w['weather_code']).lower()}"
-        for c, w in zip(CITIES, data))
-    text = "SGM TV — Stepanyan Global Media • " + text + " • "
-    f = font(28, True)
-    img = Image.new("RGB", (int(f.getlength(text)), 52), (190, 30, 45))
-    ImageDraw.Draw(img).text((0, 10), text, font=f, fill="white")
+        for c, w in zip(CITIES, data)) + sep
+    f = font(26, True)
+    img = Image.new("RGB", (int(f.getlength(text)), 52), (12, 18, 48))
+    d = ImageDraw.Draw(img)
+    d.rectangle((0, 0, img.width, 3), fill=GOLD)
+    d.text((0, 28), text, font=f, fill="white", anchor="lm")
     return img
 
 
@@ -125,18 +202,19 @@ def animate(data, out):
     bgs, top, line = backgrounds(), table(data), ticker(data)
     rnd = random.Random(1)
     flakes = [(rnd.randrange(W), rnd.randrange(H), rnd.choice((1, 2)), rnd.uniform(0, 6.28))
-              for _ in range(130)]
-    cloud = Image.new("RGBA", (W, H), (255, 255, 255, 0))
-    cd = ImageDraw.Draw(cloud)
-    for x, y in ((150, 120), (600, 60), (950, 170)):
-        for dx, dy, r in ((0, 0, 50), (55, -18, 65), (120, 0, 48)):
-            cd.ellipse((x + dx - r, y + dy - r * 0.6, x + dx + r, y + dy + r * 0.6), fill=(255, 255, 255, 120))
-    cloud = cloud.filter(ImageFilter.GaussianBlur(9))
+              for _ in range(110)]
+    glow = Image.new("RGBA", (3 * W, H), (0, 0, 0, 0))  # без шва: рисуем три копии и берём среднюю
+    gd = ImageDraw.Draw(glow)
+    for x, y, r, c in ((180, 140, 150, (255, 190, 80, 60)), (620, 560, 190, (255, 60, 150, 50)),
+                       (1000, 180, 170, (60, 200, 255, 60)), (1250, 520, 140, (255, 190, 80, 50))):
+        for k in range(3):
+            gd.ellipse((x + k * W - r, y - r, x + k * W + r, y + r), fill=c)
+    glow = glow.filter(ImageFilter.GaussianBlur(60)).crop((W, 0, 2 * W, H))
     total = FPS * SECONDS
     ff = subprocess.Popen([
         "ffmpeg", "-y", "-loglevel", "error",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-        "-c:v", "libx264", "-crf", "28", "-pix_fmt", "yuv420p", out],
+        "-c:v", "libx264", "-crf", "26", "-pix_fmt", "yuv420p", out],
         stdin=subprocess.PIPE)
     for f in range(total):
         t = f / total
@@ -145,19 +223,20 @@ def animate(data, out):
         frame = bgs[i].copy()
         if len(bgs) > 1 and part > 0.8:  # плавная смена фото
             frame = Image.blend(frame, bgs[(i + 1) % len(bgs)], (part - 0.8) * 5)
-        shift = int(t * W)  # облака
-        frame.paste(cloud, (shift, 0), cloud)
-        frame.paste(cloud, (shift - W, 0), cloud)
         frame = frame.convert("RGBA")
+        shift = int(t * W)  # плывущее свечение
+        frame.alpha_composite(glow, (shift, 0), (0, 0, W - shift, H))
+        frame.alpha_composite(glow, (0, 0), (W - shift, 0, W, H))
         frame.alpha_composite(top)
         d = ImageDraw.Draw(frame, "RGBA")
-        y = 145 + int(t * len(CITIES)) * 51  # подсветка города
-        d.rounded_rectangle((38, y - 6, 1242, y + 42), 10, outline=(120, 200, 255, 255), width=3)
+        x0, y0, x1, y1 = CARDS[int(t * SECONDS / 2) % len(CARDS)]  # подсветка города
+        pulse = 150 + int(90 * math.sin(t * SECONDS * 3))
+        d.rounded_rectangle((x0, y0, x1, y1), 24, outline=GOLD + (pulse,), width=4)
         frame = frame.convert("RGB")
         d = ImageDraw.Draw(frame, "RGBA")
-        for x, y0, speed, phase in flakes:  # снег
+        for x, y, speed, phase in flakes:  # снег
             fx = (x + 18 * math.sin(6.283 * t * 3 + phase)) % W
-            fy = (y0 + t * H * speed) % H
+            fy = (y + t * H * speed) % H
             d.ellipse((fx, fy, fx + speed + 2, fy + speed + 2), fill=(255, 255, 255, 190))
         x = -int(t * line.width)  # бегущая строка
         while x < W:
@@ -231,16 +310,29 @@ def minutes(source):
         return None
 
 
-def cut(source, name):
+def logo():
+    """Маленький значок SGM TV для угла экрана."""
+    img = Image.new("RGBA", (150, 52), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((2, 2, 147, 49), 12, fill=(200, 30, 50, 215), outline=GOLD + (230,), width=2)
+    d.text((72, 26), "SGM", font=font(24, True), fill="white", anchor="rm")
+    d.text((77, 26), "TV", font=font(24, True), fill=GOLD, anchor="lm")
+    img.save("logo.png")
+
+
+def cut(source, name, badge=True):
     """Режет видео на кусочки для эфира. Возвращает строки расписания."""
     fix = ("scale=1280:720:force_original_aspect_ratio=decrease,"
            "pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25,format=yuv420p")
+    if badge:
+        logo()
+        fix = "[0:v]" + fix + "[b];[b][2:v]overlay=W-w-24:20,format=yuv420p[v]"
     index = f"site/ch/{name}.m3u8"
     done = subprocess.run([
         "ffmpeg", "-y", "-loglevel", "error", "-i", source,
-        "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
-        "-map", "0:v:0", "-map", "0:a:0?" if has_sound(source) else "1:a",
-        "-shortest", "-t", "1200", "-vf", fix,
+        "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"] + (["-i", "logo.png"] if badge else []) + [
+        "-map", "[v]" if badge else "0:v:0", "-map", "0:a:0?" if has_sound(source) else "1:a",
+        "-shortest", "-t", "1200"] + (["-filter_complex", fix] if badge else ["-vf", fix]) + [
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
         "-force_key_frames", "expr:gte(t,n_forced*6)",
         "-c:a", "aac", "-ar", "44100", "-ac", "2",
@@ -282,7 +374,7 @@ def testcard():
         "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=44100",
         "-t", "60", "-af", "volume=0.5", "-pix_fmt", "yuv420p",
         "-c:v", "libx264", "-c:a", "aac", "-ac", "2", "testcard.mp4"], check=True)
-    return cut("testcard.mp4", "test")
+    return cut("testcard.mp4", "test", badge=False)
 
 
 def pieces(block):
@@ -370,7 +462,7 @@ def channel(now=None):
     music, ads, films = read_list()
     music = local_music() + music
     ads = local_ads() + ads
-    weather = cut("site/meteo.mp4", "meteo")  # внутри уже есть заставка канала
+    weather = cut("site/meteo.mp4", "meteo", badge=False)  # внутри уже есть заставка канала
     clips = [x for x in (cut(v[2], f"music{i}") for i, v in enumerate(music[:10])) if x]
     adverts = [x for x in (cut(v[2], f"ad{i}") for i, v in enumerate(ads[:5])) if x]
     short = [v for v in films if (minutes(v[2]) or 999) <= 20]

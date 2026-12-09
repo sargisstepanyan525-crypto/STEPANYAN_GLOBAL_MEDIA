@@ -275,24 +275,19 @@ START, END = 9, 24
 #  (с какого часа, до какого часа, что показывать)
 #    "music"   - музыкальные клипы
 #    "weather" - погода
-#    "news"    - выпуск новостей SGM NEWS (один раз, начало и конец совпадают)
+#  Новости SGM NEWS идут сами каждые NEWS_EVERY минут между роликами.
 #    "film"    - фильмы (короткие, до 20 минут)
 #  Часы должны идти подряд без дыр, от START до END.
 #  Если фильмов нет, вместо них идёт музыка, а если нет музыки - погода.
 #  После клипа или фильма показывается реклама (если она есть).
 # ==========================================================================
 SCHEDULE = [
-    (9, 9, "news"),
-    (9, 10, "music"),
-    (11, 12, "news"),
+    (9, 12, "music"),
     (12, 13, "weather"),
     (13, 15, "film"),
-    (15, 15, "news"),
     (15, 18, "music"),
-    (18, 18, "news"),
     (18, 19, "weather"),
     (19, 22, "film"),
-    (22, 22, "news"),
     (22, 24, "music"),
 ]
 
@@ -406,18 +401,22 @@ def day(blocks, card):
             plan.append((clock, length, rows, j == 0))
             clock += length
 
-    bulletin = 0
+    state = {"bulletin": 0, "last": -10 ** 9}
+
+    def news():
+        """Выпуск новостей, если с прошлого прошло NEWS_EVERY минут."""
+        if blocks.get("news") and clock - state["last"] >= NEWS_EVERY * 60:
+            state["last"] = clock
+            add(blocks["news"][state["bulletin"] % len(blocks["news"])], float("inf"))
+            state["bulletin"] += 1
+
     for start, end, kind in SCHEDULE:
         until = (end - START) * 3600
-        if kind == "news":  # выпуск новостей: играет один раз целиком
-            if blocks.get("news"):
-                add(blocks["news"][bulletin % len(blocks["news"])], float("inf"))
-                bulletin += 1
-            continue
         items = blocks.get(kind) or blocks.get("music") or blocks["weather"]
         ads = blocks.get("ads") or []
         n = 0
         while clock < until:
+            news()
             add(items[n % len(items)], until)
             if kind != "weather" and ads and clock < until:
                 add(ads[n % len(ads)], until)
@@ -474,7 +473,9 @@ def local_ads():
 #  НОВОСТИ SGM NEWS: открытые источники, голос ИИ, заставка перед выпуском
 #  Источники берутся из файла news.txt (строка: Название | ссылка на RSS)
 # ==========================================================================
-NEWS_PER = 3  # новостей в одном выпуске
+NEWS_PER = 2  # новостей в одном выпуске
+NEWS_EVERY = 10  # выпуск новостей каждые столько минут эфира
+NEWS_BULLETINS = 12  # сколько разных выпусков готовить
 DEFAULT_FEEDS = [
     ("Служба новостей ООН", "https://news.un.org/feed/subscribe/ru/news/all/rss.xml"),
     ("Global Voices", "https://ru.globalvoices.org/feed/"),
@@ -733,7 +734,7 @@ def channel(now=None):
 
     if not weather:
         raise SystemExit("не удалось собрать погоду")
-    news = build_news(sum(1 for x in SCHEDULE if x[2] == "news"))
+    news = build_news(NEWS_BULLETINS)
     blocks = {"weather": [weather], "music": clips, "film": movies, "ads": adverts, "news": news}
 
     # эфир начинается с того места, которое идёт по расписанию сейчас

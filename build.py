@@ -924,12 +924,35 @@ html,body{margin:0;width:1280px;height:720px;overflow:hidden;background:transpar
 @keyframes run{from{transform:translateX(1150px)}to{transform:translateX(-100%)}}
 #greet{position:absolute;left:50%;top:30px;transform:translateX(-50%);padding:8px 26px;border-radius:14px;background:rgba(216,33,58,.9);color:#ffd75a;font-weight:800;font-size:24px;border:2px solid #ffd75a;display:none}
 canvas{position:absolute;left:0;top:0}
-.mini #clock,.mini #live,.mini #bar,.mini #greet,.mini canvas{display:none!important}
-.mini #logo{left:16px;top:12px;height:42px;padding:0 14px;border-width:2px;border-radius:10px}
-.mini #logo b,.mini #logo i{font-size:25px;letter-spacing:1px}
-body.mini #clock,body.mini #live,body.mini #bar,body.mini #greet,body.mini canvas{display:none !important}
-body.mini #logo{left:16px;top:12px;height:38px;padding:0 14px;border-width:2px;border-radius:10px;opacity:.92}
-body.mini #logo b,body.mini #logo i{font-size:23px}
+
+/* ===== компактный режим (по умолчанию): логотип справа вверху + тонкая полоса внизу ===== */
+#logo2,#strip{display:none}
+html.compact #logo,html.compact #clock,html.compact #live,html.compact #bar,html.compact #greet,html.compact canvas{display:none!important}
+html.compact #logo2{display:flex}
+html.compact #strip{display:flex}
+html{--a:#1e5aa8;--b:#0b2a57;--bd:#cfeeff;--tv:#bfe9ff}
+html.t-ny{--a:#d4122f;--b:#7a0a1b;--bd:#ffd75a;--tv:#ffd75a}
+html.t-spring{--a:#35a85f;--b:#176a3c;--bd:#ffd0e6;--tv:#ffe27a}
+html.t-summer{--a:#ff9a1a;--b:#e04e17;--bd:#fff3a6;--tv:#fff3a6}
+html.t-autumn{--a:#c0611f;--b:#7b300c;--bd:#ffd27a;--tv:#ffd27a}
+#logo2{position:absolute;right:18px;top:12px;height:40px;align-items:center;padding:0 14px 0 10px;border-radius:12px;
+ background:linear-gradient(135deg,var(--a),var(--b));border:2px solid var(--bd);box-shadow:0 3px 12px rgba(0,0,0,.5);overflow:visible}
+#logo2 svg.ic{width:22px;height:22px;margin-right:7px;flex:none}
+#logo2 b{font-size:25px;letter-spacing:1px;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.5);line-height:1}
+#logo2 i{font-style:normal;font-size:25px;font-weight:800;letter-spacing:1px;color:var(--tv);margin-left:7px;text-shadow:0 1px 3px rgba(0,0,0,.5);line-height:1}
+#hat{position:absolute;left:-12px;top:-17px;width:34px;display:none;transform:rotate(-14deg)}
+html.t-ny #hat{display:block}
+#lights{position:absolute;left:8px;right:8px;bottom:-7px;height:8px;display:none;justify-content:space-between}
+html.t-ny #lights{display:flex}
+#lights span{width:6px;height:6px;border-radius:50%;animation:tw 1.6s infinite}
+#lights span:nth-child(4n+1){background:#ff3b4e}#lights span:nth-child(4n+2){background:#ffd75a;animation-delay:.4s}
+#lights span:nth-child(4n+3){background:#46d36b;animation-delay:.8s}#lights span:nth-child(4n){background:#5aa9ff;animation-delay:1.2s}
+@keyframes tw{50%{opacity:.25}}
+#strip{position:absolute;left:0;right:0;bottom:0;height:34px;align-items:center;background:rgba(8,12,36,.72);border-top:2px solid var(--bd);color:#fff}
+#sclock{flex:none;display:flex;align-items:baseline;gap:8px;padding:0 14px;height:100%;align-items:center;background:linear-gradient(135deg,var(--a),var(--b));font-weight:800;font-size:20px}
+#sclock small{font-weight:600;font-size:13px;color:#e8f2ff}
+#sclock span.c{animation:blink 1s steps(2,start) infinite}
+#smsg{flex:1;text-align:center;font-size:17px;font-weight:600;letter-spacing:.3px;transition:opacity .6s;padding:0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style></head><body>
 <canvas id="snow" width="1280" height="720"></canvas>
 <div id="logo"><b>SGM</b><i>TV</i></div>
@@ -938,32 +961,56 @@ body.mini #logo b,body.mini #logo i{font-size:23px}
 <div id="live">ПРЯМОЙ ЭФИР</div>
 <div id="bar"><div class="tag">SGM<em>TV</em></div>
 <div id="run">СМОТРИТЕ SGM TV КРУГЛОСУТОЧНО &nbsp;&nbsp;★&nbsp;&nbsp; MINI MARKET · Ахалцихе, ул. Иадзе 2и · тел. +995 500 22 48 22 &nbsp;&nbsp;★&nbsp;&nbsp; НОВОСТИ, ПОГОДА, МУЗЫКА, ФИЛЬМЫ И ПРЯМЫЕ ЭФИРЫ &nbsp;&nbsp;★&nbsp;&nbsp; SGM TV · STEPANYAN GLOBAL MEDIA</div></div>
+<div id="logo2"><svg id="hat" viewBox="0 0 40 34"><path d="M5 27C8 11 20 4 31 6 27 13 31 21 36 27Z" fill="#e0182d"/><rect x="2" y="24" width="36" height="8" rx="4" fill="#fff"/><circle cx="31" cy="6" r="4.5" fill="#fff"/></svg><span id="ic"></span><b>SGM</b><i>TV</i><div id="lights"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div></div>
+<div id="strip"><div id="sclock"><span id="st">--<span class="c">:</span>--</span><small id="sd"></small></div><div id="smsg"></div></div>
 <script>
-function tbilisi(){
-  var p={};new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Tbilisi',hour:'2-digit',minute:'2-digit',day:'numeric',month:'long',weekday:'long',hour12:false})
-   .formatToParts(new Date()).forEach(function(x){p[x.type]=x.value});
-  return p;
+var ICONS={
+ winter:'<svg class="ic" viewBox="0 0 24 24"><g stroke="#fff" stroke-width="2" stroke-linecap="round" fill="none"><path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7"/><path d="M9 3.5l3 2.5 3-2.5M9 20.5l3-2.5 3 2.5"/></g></svg>',
+ spring:'<svg class="ic" viewBox="0 0 24 24"><g fill="#fff"><circle cx="12" cy="5" r="4"/><circle cx="19" cy="10" r="4"/><circle cx="16.5" cy="18.5" r="4"/><circle cx="7.5" cy="18.5" r="4"/><circle cx="5" cy="10" r="4"/></g><circle cx="12" cy="12" r="3.5" fill="#ffd75a"/></svg>',
+ summer:'<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="#fff"/><g stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></g></svg>',
+ autumn:'<svg class="ic" viewBox="0 0 24 24"><path d="M3 21C3 9 11 3 21 3c0 10-5 18-15 18" fill="#fff"/><path d="M3 21L14 10" stroke="#7b300c" stroke-width="1.6" fill="none"/></svg>'};
+function qp(n){var m=location.search.match(new RegExp('[?&]'+n+'=([^&]*)'));return m?decodeURIComponent(m[1]):null}
+function tb(){
+  var d=new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Tbilisi'})),o=qp('date');
+  if(o){var a=o.split('-');d.setFullYear(+a[0],+a[1]-1,+a[2])}
+  return d;
 }
+function days(n){var a=n%100,b=n%10;return (a>10&&a<15)?'дней':b==1?'день':(b>1&&b<5)?'дня':'дней'}
+function greeting(m,dd){
+  if(m==12&&dd>=15)return 'С НАСТУПАЮЩИМ НОВЫМ ГОДОМ!';
+  if(m==1&&dd<=6)return 'С НОВЫМ ГОДОМ!';
+  if(m==1&&(dd==7||dd==8))return 'С РОЖДЕСТВОМ ХРИСТОВЫМ!';
+  if(m==1&&dd==19)return 'С КРЕЩЕНИЕМ ГОСПОДНИМ!';
+  if(m==3&&dd==3)return 'С ДНЁМ МАТЕРИ!';
+  if(m==3&&dd==8)return 'С 8 МАРТА!';
+  if(m==4&&dd==9)return 'С ДНЁМ ЕДИНСТВА ГРУЗИИ!';
+  if(m==5&&dd==9)return 'С ДНЁМ ПОБЕДЫ!';
+  if(m==5&&dd==26)return 'С ДНЁМ НЕЗАВИСИМОСТИ!';
+  return '';
+}
+var msgs=[],mi=0;
 function tick(){
-  var p=tbilisi();
+  var d=tb(),m=d.getMonth()+1,dd=d.getDate(),p={};
+  new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Tbilisi',hour:'2-digit',minute:'2-digit',day:'numeric',month:'long',weekday:'long',hour12:false})
+   .formatToParts(new Date()).forEach(function(x){p[x.type]=x.value});
   document.getElementById('time').innerHTML=p.hour+'<span>:</span>'+p.minute;
   document.getElementById('date').textContent=p.day+' '+p.month+', '+p.weekday;
-  var d=new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Tbilisi'})),m=d.getMonth()+1,dd=d.getDate(),g='';
-  if(m==12&&dd>=15)g='С НАСТУПАЮЩИМ НОВЫМ ГОДОМ!';
-  else if(m==1&&dd<=6)g='С НОВЫМ ГОДОМ!';
-  else if(m==1&&(dd==7||dd==8))g='С РОЖДЕСТВОМ ХРИСТОВЫМ!';
-  else if(m==1&&dd==19)g='С КРЕЩЕНИЕМ ГОСПОДНИМ!';
-  else if(m==3&&dd==3)g='С ДНЁМ МАТЕРИ!';
-  else if(m==3&&dd==8)g='С 8 МАРТА!';
-  else if(m==4&&dd==9)g='С ДНЁМ ЕДИНСТВА ГРУЗИИ!';
-  else if(m==5&&dd==9)g='С ДНЁМ ПОБЕДЫ!';
-  else if(m==5&&dd==26)g='С ДНЁМ НЕЗАВИСИМОСТИ!';
-  var e=document.getElementById('greet');e.style.display=g?'block':'none';e.textContent=g;
+  document.getElementById('st').innerHTML=p.hour+'<span class="c">:</span>'+p.minute;
+  document.getElementById('sd').textContent=p.day+' '+p.month;
+  var g=greeting(m,dd),e=document.getElementById('greet');e.style.display=g?'block':'none';e.textContent=g;
   window.winter=(m==12||m<=2);
+  var ny=(m==12&&dd>=15)||(m==1&&dd<=8);
+  var season=(m==12||m<=2)?'winter':m<=5?'spring':m<=8?'summer':'autumn';
+  document.documentElement.className=(qp('full')!==null?'':'compact ')+(ny?'t-ny':'t-'+season);
+  document.getElementById('ic').innerHTML=ny?ICONS.winter:ICONS[season];
+  msgs=['ТЕСТОВЫЙ ЗАПУСК · ПРИНОСИМ ИЗВИНЕНИЯ ЗА НЕУДОБСТВА'];
+  if(m==12){var left=32-dd;msgs.push(dd==31?'СЕГОДНЯ НОВОГОДНЯЯ НОЧЬ!':'ДО НОВОГО ГОДА ОСТАЛОСЬ '+left+' '+days(left).toUpperCase())}
+  if(g)msgs.push(g);
 }
-if(location.search.indexOf('mini')>=0)document.body.className='mini';
-if(location.search.indexOf('mini')>-1)document.documentElement.className='mini';
 tick();setInterval(tick,1000);
+setInterval(function(){var e=document.getElementById('smsg');e.style.opacity=0;
+  setTimeout(function(){mi=(mi+1)%msgs.length;e.textContent=msgs[mi]||'';e.style.opacity=1},600)},7000);
+setTimeout(function(){document.getElementById('smsg').textContent=msgs[0]},50);
 var cv=document.getElementById('snow'),cx=cv.getContext('2d'),fl=[];
 for(var i=0;i<80;i++)fl.push({x:Math.random()*1280,y:Math.random()*720,r:1+Math.random()*2.5,s:.5+Math.random()*1.2,p:Math.random()*6});
 function snow(){cx.clearRect(0,0,1280,720);

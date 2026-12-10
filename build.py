@@ -875,7 +875,79 @@ def channel(now=None):
         f.write("\n".join(lines) + "\n")
 
 
+OVERLAY = r'''<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>SGM TV overlay</title>
+<style>
+html,body{margin:0;width:1280px;height:720px;overflow:hidden;background:transparent;font-family:"Segoe UI","DejaVu Sans",Arial,sans-serif}
+#logo{position:absolute;left:34px;top:26px;display:flex;align-items:center;height:70px;padding:0 26px;border-radius:16px;
+ background:linear-gradient(135deg,#d8213a,#8f1226);border:3px solid #ffd75a;box-shadow:0 6px 24px rgba(0,0,0,.55);overflow:hidden}
+#logo b{font-size:42px;letter-spacing:2px;color:#fff;text-shadow:0 2px 4px rgba(0,0,0,.5)}
+#logo i{font-style:normal;font-size:42px;font-weight:800;letter-spacing:2px;color:#ffd75a;margin-left:12px;text-shadow:0 2px 4px rgba(0,0,0,.5)}
+#logo:after{content:"";position:absolute;top:0;left:-80px;width:50px;height:100%;background:rgba(255,255,255,.35);transform:skewX(-20deg);animation:shine 6s infinite}
+@keyframes shine{0%,70%{left:-80px}100%{left:340px}}
+#clock{position:absolute;right:34px;top:26px;min-width:190px;padding:8px 22px;border-radius:16px;text-align:center;color:#fff;
+ background:rgba(8,12,36,.82);border:2px solid #ffd75a;box-shadow:0 6px 24px rgba(0,0,0,.55)}
+#time{font-size:44px;font-weight:700;line-height:1.05;letter-spacing:1px}
+#time span{animation:blink 1s steps(2,start) infinite}
+@keyframes blink{50%{opacity:.25}}
+#date{font-size:17px;color:#cfe0ff}
+#live{position:absolute;left:34px;bottom:70px;display:flex;align-items:center;padding:6px 16px;border-radius:10px;background:rgba(8,12,36,.82);color:#fff;font-weight:700;font-size:20px}
+#live:before{content:"";width:12px;height:12px;border-radius:50%;background:#ff2a3d;margin-right:10px;animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.2}}
+#bar{position:absolute;left:0;right:0;bottom:0;height:52px;background:rgba(8,12,36,.9);border-top:4px solid #ffd75a;overflow:hidden}
+#bar .tag{position:absolute;left:0;top:0;height:100%;padding:0 22px;display:flex;align-items:center;background:#d8213a;color:#fff;font-weight:800;font-size:22px;z-index:2}
+#bar .tag em{font-style:normal;color:#ffd75a;margin-left:8px}
+#run{position:absolute;left:150px;top:0;line-height:52px;white-space:nowrap;color:#fff;font-size:23px;font-weight:600;animation:run 60s linear infinite}
+@keyframes run{from{transform:translateX(1150px)}to{transform:translateX(-100%)}}
+#greet{position:absolute;left:50%;top:30px;transform:translateX(-50%);padding:8px 26px;border-radius:14px;background:rgba(216,33,58,.9);color:#ffd75a;font-weight:800;font-size:24px;border:2px solid #ffd75a;display:none}
+canvas{position:absolute;left:0;top:0}
+</style></head><body>
+<canvas id="snow" width="1280" height="720"></canvas>
+<div id="logo"><b>SGM</b><i>TV</i></div>
+<div id="greet"></div>
+<div id="clock"><div id="time">--<span>:</span>--</div><div id="date"></div></div>
+<div id="live">ПРЯМОЙ ЭФИР</div>
+<div id="bar"><div class="tag">SGM<em>TV</em></div>
+<div id="run">СМОТРИТЕ SGM TV КРУГЛОСУТОЧНО &nbsp;&nbsp;★&nbsp;&nbsp; MINI MARKET · Ахалцихе, ул. Иадзе 2и · тел. +995 500 22 48 22 &nbsp;&nbsp;★&nbsp;&nbsp; НОВОСТИ, ПОГОДА, МУЗЫКА, ФИЛЬМЫ И ПРЯМЫЕ ЭФИРЫ &nbsp;&nbsp;★&nbsp;&nbsp; SGM TV · STEPANYAN GLOBAL MEDIA</div></div>
+<script>
+function tbilisi(){
+  var p={};new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Tbilisi',hour:'2-digit',minute:'2-digit',day:'numeric',month:'long',weekday:'long',hour12:false})
+   .formatToParts(new Date()).forEach(function(x){p[x.type]=x.value});
+  return p;
+}
+function tick(){
+  var p=tbilisi();
+  document.getElementById('time').innerHTML=p.hour+'<span>:</span>'+p.minute;
+  document.getElementById('date').textContent=p.day+' '+p.month+', '+p.weekday;
+  var d=new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Tbilisi'})),m=d.getMonth()+1,dd=d.getDate(),g='';
+  if(m==12&&dd>=15)g='С НАСТУПАЮЩИМ НОВЫМ ГОДОМ!';
+  else if(m==1&&dd<=6)g='С НОВЫМ ГОДОМ!';
+  else if(m==1&&(dd==7||dd==8))g='С РОЖДЕСТВОМ ХРИСТОВЫМ!';
+  else if(m==1&&dd==19)g='С КРЕЩЕНИЕМ ГОСПОДНИМ!';
+  else if(m==3&&dd==3)g='С ДНЁМ МАТЕРИ!';
+  else if(m==3&&dd==8)g='С 8 МАРТА!';
+  else if(m==4&&dd==9)g='С ДНЁМ ЕДИНСТВА ГРУЗИИ!';
+  else if(m==5&&dd==9)g='С ДНЁМ ПОБЕДЫ!';
+  else if(m==5&&dd==26)g='С ДНЁМ НЕЗАВИСИМОСТИ!';
+  var e=document.getElementById('greet');e.style.display=g?'block':'none';e.textContent=g;
+  window.winter=(m==12||m<=2);
+}
+tick();setInterval(tick,1000);
+var cv=document.getElementById('snow'),cx=cv.getContext('2d'),fl=[];
+for(var i=0;i<80;i++)fl.push({x:Math.random()*1280,y:Math.random()*720,r:1+Math.random()*2.5,s:.5+Math.random()*1.2,p:Math.random()*6});
+function snow(){cx.clearRect(0,0,1280,720);
+  if(window.winter){cx.fillStyle='rgba(255,255,255,.85)';
+   fl.forEach(function(f){f.y+=f.s;f.p+=.02;f.x+=Math.sin(f.p)*.6;if(f.y>720){f.y=-5;f.x=Math.random()*1280}
+    cx.beginPath();cx.arc(f.x,f.y,f.r,0,6.3);cx.fill()})}
+  requestAnimationFrame(snow)}
+snow();
+</script></body></html>
+'''
+
+
 def playlist():
+    with open("site/overlay.html", "w", encoding="utf-8") as f:
+        f.write(OVERLAY)
     stamp = datetime.now().strftime("%Y%m%d%H%M")
     lines = ["#EXTM3U",
              '#EXTINF:-1 group-title="SGM TV",SGM TV',

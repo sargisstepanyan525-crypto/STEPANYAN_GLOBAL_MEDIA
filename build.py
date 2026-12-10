@@ -875,6 +875,29 @@ def channel(now=None):
         f.write("\n".join(lines) + "\n")
 
 
+def make_logo(path):
+    """Логотип SGM TV (прозрачный PNG) для наложения на эфир на сервере."""
+    w, h = 300, 88
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    for y in range(h):  # красный градиент плашки
+        t = y / h
+        d.line((0, y, w, y), fill=(int(216 - 70 * t), int(33 - 15 * t), int(58 - 25 * t), 255))
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), 18, fill=255)
+    img.putalpha(mask)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((1, 1, w - 2, h - 2), 18, outline=GOLD + (255,), width=4)
+    f = font(50, True)
+    a = d.textlength("SGM", font=f)
+    b = d.textlength("TV", font=f)
+    x = (w - (a + 16 + b)) / 2
+    d.text((x + 2, h / 2 + 3), "SGM", font=f, fill=(0, 0, 0, 140), anchor="lm")
+    d.text((x, h / 2 + 1), "SGM", font=f, fill="white", anchor="lm")
+    d.text((x + a + 16, h / 2 + 1), "TV", font=f, fill=GOLD, anchor="lm")
+    img.save(path)
+
+
 OVERLAY = r'''<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><title>SGM TV overlay</title>
 <style>
@@ -948,6 +971,7 @@ snow();
 def playlist():
     with open("site/overlay.html", "w", encoding="utf-8") as f:
         f.write(OVERLAY)
+    make_logo("site/logo.png")
     stamp = datetime.now().strftime("%Y%m%d%H%M")
     lines = ["#EXTM3U",
              '#EXTINF:-1 group-title="SGM TV",SGM TV',

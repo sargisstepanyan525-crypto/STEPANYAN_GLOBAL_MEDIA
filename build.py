@@ -76,6 +76,61 @@ MONTHS = ["января", "февраля", "марта", "апреля", "ма�
 GOLD = (255, 215, 90)
 
 
+def season(now=None):
+    """Праздник или время года по дате (Грузия): что поздравить, нужен ли снег и гирлянда."""
+    now = now or datetime.now(timezone(timedelta(hours=4)))
+    m, dd = now.month, now.day
+    out = {"greet": "", "say": "", "snow": m in (12, 1, 2), "garland": False}
+    holidays = {
+        (1, 7): ("С РОЖДЕСТВОМ ХРИСТОВЫМ!", "Редакция SGM TV поздравляет вас с Рождеством Христовым!"),
+        (1, 8): ("С РОЖДЕСТВОМ ХРИСТОВЫМ!", "Редакция SGM TV поздравляет вас с Рождеством Христовым!"),
+        (1, 19): ("С КРЕЩЕНИЕМ ГОСПОДНИМ!", "Редакция SGM TV поздравляет вас с Крещением Господним!"),
+        (3, 3): ("С ДНЁМ МАТЕРИ!", "Редакция SGM TV поздравляет всех мам с Днём матери!"),
+        (3, 8): ("С 8 МАРТА!", "Редакция SGM TV поздравляет всех женщин с восьмым марта!"),
+        (4, 9): ("С ДНЁМ ЕДИНСТВА ГРУЗИИ!", "Редакция SGM TV поздравляет с Днём национального единства Грузии!"),
+        (5, 9): ("С ДНЁМ ПОБЕДЫ!", "Редакция SGM TV поздравляет вас с Днём Победы!"),
+        (5, 26): ("С ДНЁМ НЕЗАВИСИМОСТИ!", "Редакция SGM TV поздравляет вас с Днём независимости Грузии!"),
+        (8, 28): ("С МАРИАМОБА!", "Редакция SGM TV поздравляет вас с праздником Мариамоба!"),
+        (10, 14): ("С ДНЁМ СВЕТИЦХОВЕЛОБА!", "Редакция SGM TV поздравляет вас с праздником Светицховелоба!"),
+        (11, 23): ("С ДНЁМ СВЯТОГО ГЕОРГИЯ!", "Редакция SGM TV поздравляет вас с Днём Святого Георгия!"),
+    }
+    # православная Пасха (юлианский расчёт + 13 дней)
+    y = now.year
+    a, b, c = y % 4, y % 7, y % 19
+    d = (19 * c + 15) % 30
+    e = (2 * a + 4 * b - d + 34) % 7
+    easter = datetime(y, (d + e + 114) // 31, (d + e + 114) % 31 + 1) + timedelta(days=13)
+    if (now.replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0) - easter).days in (-1, 0, 1):
+        out["greet"], out["say"] = "ХРИСТОС ВОСКРЕС!", "Редакция SGM TV поздравляет вас со Светлой Пасхой! Христос воскрес!"
+    elif m == 12 and dd >= 15:
+        out.update(greet="С НАСТУПАЮЩИМ НОВЫМ ГОДОМ!", garland=True,
+                   say="Редакция SGM TV поздравляет вас с наступающим Новым годом!")
+    elif m == 1 and dd <= 6:
+        out.update(greet="С НОВЫМ ГОДОМ!", garland=True,
+                   say="Редакция SGM TV поздравляет вас с Новым годом! Счастья, здоровья и мира!")
+    elif (m, dd) in holidays:
+        out["greet"], out["say"] = holidays[(m, dd)]
+        out["garland"] = m == 1
+    return out
+
+
+def festive(img, seed, garland, snow):
+    """Снежинки и гирлянда поверх кадра (для праздников и зимы)."""
+    d = ImageDraw.Draw(img, "RGBA")
+    if snow:
+        rnd = random.Random(seed)
+        for _ in range(70):
+            x, y, r = rnd.randrange(W), rnd.randrange(H), rnd.choice((2, 3, 4))
+            d.ellipse((x, y, x + r, y + r), fill=(255, 255, 255, 200))
+    if garland:
+        colors = ((230, 40, 60), (255, 200, 60), (50, 200, 90), (70, 150, 255))
+        for k, x in enumerate(range(10, W, 46)):
+            y = 124 + int(9 * math.sin(k * 0.9))
+            d.line((x, 117, x, y), fill=(40, 40, 40, 255), width=2)
+            d.ellipse((x - 7, y, x + 7, y + 18), fill=colors[k % 4] + (255,))
+    return img
+
+
 def gradient():
     corners = Image.new("RGB", (2, 2))
     for xy, c in (((0, 0), (10, 20, 62)), ((1, 0), (58, 22, 96)),
@@ -168,7 +223,10 @@ def table(data):
     d.text((240, 46), "ПОГОДА В ГРУЗИИ", font=font(38, True), fill="white", anchor="lm")
     d.text((240, 80), f"{now.day} {MONTHS[now.month - 1]} {now.year}  ·  обновлено {now:%H:%M}",
            font=font(22), fill=(185, 210, 255), anchor="lm")
-    d.text((1250, 60), "Данные: MET Norway (CC BY 4.0)", font=font(17), fill=(165, 190, 235), anchor="rm")
+    d.text((1250, 74), "Данные: MET Norway (CC BY 4.0)", font=font(17), fill=(165, 190, 235), anchor="rm")
+    fest = season(now)
+    if fest["greet"]:
+        d.text((1250, 40), fest["greet"], font=font(26, True), fill=GOLD, anchor="rm")
     # главная карточка: Ахалцихе
     (city, _, _), w = CITIES[0], data[0]
     card(d, (30, 120, 455, 650), 30, 46)
@@ -659,7 +717,9 @@ def slide(item, number, total, out):
     d.text((1240, 40), f"{now.day} {MONTHS[now.month - 1]}  ·  {now:%H:%M}", font=font(30, True),
            fill="white", anchor="rm")
     d.text((1240, 84), f"сюжет {number} из {total}", font=font(24), fill=(190, 208, 245), anchor="rm")
-    d.text((600, 56), "ГЛАВНОЕ", font=font(26, True), fill=GOLD, anchor="mm")
+    fest = season()
+    d.text((640, 56), fest["greet"] or "ГЛАВНОЕ", font=font(26 if len(fest["greet"]) < 24 else 22, True),
+           fill=GOLD, anchor="mm")
     head = font(54, True)
     rows = wrap(d, item["title"], head, 1120, 4)
     y = 150
@@ -676,6 +736,8 @@ def slide(item, number, total, out):
     d.text((145, 659), "ИСТОЧНИК", font=font(24, True), fill="white", anchor="mm")
     d.text((275, 659), f"{item['source']}  ·  {item['site']}", font=font(30, True), fill="white", anchor="lm")
     d.text((1240, 659), "SGM TV", font=font(30, True), fill=GOLD, anchor="rm")
+    if fest["snow"] or fest["garland"]:
+        festive(img, number * 7 + total, fest["garland"], fest["snow"])
     img.save(out)
 
 
@@ -758,6 +820,9 @@ def build_news(count):
             for j, item in enumerate(chosen):
                 tag = f"n{b}_{j}"
                 said = "Источник: " + item["source"] + ". " + item["title"] + ". " + item["text"]
+                greet = season()["say"]
+                if j == 0 and greet and b % 3 == 0:
+                    said = greet + " " + said
                 seconds = speak(said, tag + ".wav")
                 slide(item, j + 1, len(chosen), tag + ".png")
                 still(tag + ".png", ["-i", tag + ".wav"], tag + ".mp4", ["-t", f"{seconds + 1.0:.2f}"])

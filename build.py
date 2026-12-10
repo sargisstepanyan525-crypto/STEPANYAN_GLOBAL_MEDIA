@@ -924,6 +924,12 @@ html,body{margin:0;width:1280px;height:720px;overflow:hidden;background:transpar
 @keyframes run{from{transform:translateX(1150px)}to{transform:translateX(-100%)}}
 #greet{position:absolute;left:50%;top:30px;transform:translateX(-50%);padding:8px 26px;border-radius:14px;background:rgba(216,33,58,.9);color:#ffd75a;font-weight:800;font-size:24px;border:2px solid #ffd75a;display:none}
 canvas{position:absolute;left:0;top:0}
+.mini #clock,.mini #live,.mini #bar,.mini #greet,.mini canvas{display:none!important}
+.mini #logo{left:16px;top:12px;height:42px;padding:0 14px;border-width:2px;border-radius:10px}
+.mini #logo b,.mini #logo i{font-size:25px;letter-spacing:1px}
+body.mini #clock,body.mini #live,body.mini #bar,body.mini #greet,body.mini canvas{display:none !important}
+body.mini #logo{left:16px;top:12px;height:38px;padding:0 14px;border-width:2px;border-radius:10px;opacity:.92}
+body.mini #logo b,body.mini #logo i{font-size:23px}
 </style></head><body>
 <canvas id="snow" width="1280" height="720"></canvas>
 <div id="logo"><b>SGM</b><i>TV</i></div>
@@ -955,6 +961,8 @@ function tick(){
   var e=document.getElementById('greet');e.style.display=g?'block':'none';e.textContent=g;
   window.winter=(m==12||m<=2);
 }
+if(location.search.indexOf('mini')>=0)document.body.className='mini';
+if(location.search.indexOf('mini')>-1)document.documentElement.className='mini';
 tick();setInterval(tick,1000);
 var cv=document.getElementById('snow'),cx=cv.getContext('2d'),fl=[];
 for(var i=0;i<80;i++)fl.push({x:Math.random()*1280,y:Math.random()*720,r:1+Math.random()*2.5,s:.5+Math.random()*1.2,p:Math.random()*6});
